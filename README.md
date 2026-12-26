@@ -1,8 +1,10 @@
-# Smartware
+# Smartware (legacy)
 
-**One memory for every app and agent.**
+This repository preserves the TypeScript implementation through v0.8.1.
+For new projects, start with **[Smartware](https://github.com/technodotventures/smartware)**.
+The setup instructions below apply to the legacy implementation.
 
-[![Smartware gate](https://github.com/technodotventures/Smartware/actions/workflows/ci.yml/badge.svg)](https://github.com/technodotventures/Smartware/actions/workflows/ci.yml)
+[![Smartware gate](https://github.com/technodotventures/smartware-legacy/actions/workflows/ci.yml/badge.svg)](https://github.com/technodotventures/smartware-legacy/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Smartware is an open memory protocol and local-first TypeScript reference
@@ -55,9 +57,7 @@ Smartware provides one memory home base that authorized software can:
 - **Local ownership.** SQLite, JSONL evidence, and compiled Markdown remain
   under the operator's control with private local permissions by default.
 
-## Current status
-
-Smartware `0.6.x` is beta software.
+## Legacy implementation
 
 - The normative baseline is
   [Specification v1.6.16](docs/spec/smartware-spec-v1.6.16.md),
@@ -67,13 +67,8 @@ Smartware `0.6.x` is beta software.
   v0.5.0 contract change history).
 - Claim-granular SQLite FTS5 is the canonical production retrieval path.
 - Semantic and hybrid retrieval are opt-in protocol capabilities.
-- The deterministic retrieval kernel passes 9/9 scenarios with Hit@1 `1.0`,
-  MRR `1.0`, and zero forbidden hits.
-- The standalone protocol and implementation suite passes 493 tests across
-  69 files with no skips.
 - Semantic activation remains fail-closed until sealed held-out evaluation
   passes the configured quality, safety, latency, and cost gates.
-- The production dependency audit reports zero vulnerabilities.
 - The repository gate runs the full protocol suite on Node.js 22 and 24,
   verifies frozen schema checksums and the packed public API, and executes the
   deterministic retrieval kernel, retrieval arena, and activation contracts.
@@ -149,13 +144,13 @@ Read the full walk-through at
 [docs/integration/saas-integration.md](docs/integration/saas-integration.md).
 Run the end-to-end proof with `npm run verify:saas`.
 
-## Install
+## Install from source
 
 Requirements: Node.js 22 or newer.
 
 ```sh
-git clone https://github.com/technodotventures/Smartware.git
-cd Smartware
+git clone https://github.com/technodotventures/smartware-legacy.git
+cd smartware-legacy
 npm ci
 npm run build
 ```
@@ -209,7 +204,7 @@ After building, point an MCP client at `dist/cli.js`:
   "mcpServers": {
     "smartware": {
       "command": "node",
-      "args": ["/absolute/path/to/Smartware/dist/cli.js"],
+      "args": ["/absolute/path/to/smartware-legacy/dist/cli.js"],
       "env": {
         "SMARTWARE_DATA_DIR": "/absolute/path/to/smartware-data"
       }

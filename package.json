@@ -54,12 +54,12 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/technodotventures/Smartware.git"
+    "url": "git+https://github.com/technodotventures/smartware-legacy.git"
   },
   "bugs": {
-    "url": "https://github.com/technodotventures/Smartware/issues"
+    "url": "https://github.com/technodotventures/smartware-legacy/issues"
   },
-  "homepage": "https://github.com/technodotventures/Smartware#readme",
+  "homepage": "https://github.com/technodotventures/smartware-legacy#readme",
   "engines": {
     "node": ">=22"
   },
