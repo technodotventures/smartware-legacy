@@ -13,6 +13,9 @@ this file as it works.
 tech: L0 append-only observation log and the storage durability around it (integrity chain, idempotency, fencing)
 files: [src/core.ts, src/compile_queue/**, src/layer0/**, src/storage/**, docs/atomicity.md]
 links: [claims]
+- [x] Drop extraction results when the owner removes a note during processing {#retire-extraction}
+  by: codex
+  from: agent
 - [x] Retry one failed extraction without changing other observations {#retry-extraction}
   by: codex
   from: agent

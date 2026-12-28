@@ -125,6 +125,14 @@ export class CompileQueue {
     `).all(now, now, observationId, scope) as CompileJob[];
   }
 
+  /** Another job this extraction depended on retired before the commit. */
+  defer(observationId: string, now = new Date().toISOString()): void {
+    this.db.prepare(`
+      UPDATE compile_jobs SET status = 'pending', attempt_started_at = NULL, updated_at = ?
+      WHERE observation_id = ? AND status = 'running'
+    `).run(now, observationId);
+  }
+
   /** Mark a job done (compile resolved; freshness → EXTRACTED). */
   complete(observationId: string, completedAt = new Date().toISOString()): void {
     this.db.prepare(`

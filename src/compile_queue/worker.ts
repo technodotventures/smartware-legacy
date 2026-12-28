@@ -35,6 +35,8 @@ import {
   isReflectAutoTerminalReceipt,
   produceObservationClaims,
   type ReflectAutoTerminalOutcome,
+  type ProducedClaim,
+  type ProduceObservationContext,
 } from '../protocol/reflect.js';
 import {
   defaultOpsIndexPath,
@@ -130,16 +132,31 @@ export async function runCompileBatch(
   const commitCtx: CommitContext | undefined = ctx.opsDir
     ? { opsDir: ctx.opsDir, fence: ctx.fence ?? null }
     : undefined;
-  const pendingRecords: ActiveClaimVersion[] = [];
-  const pendingOpEntries: OpLogEntry[] = [];
   const produce = opts.produce ?? produceObservationClaims;
   const contexts = new Map<string, Set<string>>();
-
-  let processedCount = 0;
-  let newClaims = 0;
-  let claimVersionsWritten = 0;
-  let failedCount = 0;
-  const failedObservationIds: string[] = [];
+  const pending: Array<{
+    id: string;
+    records: ProducedClaim[];
+    receipt: OpLogEntry;
+    failure?: string;
+  }> = [];
+  // Earlier work in the same batch must participate in deduplication, but
+  // cannot reach the durable fingerprint index before its canonical commit.
+  const byFingerprint = new Map<string, ActiveClaimVersion>();
+  const byId = new Map<string, ActiveClaimVersion>();
+  function isolatedFingerprints(): NonNullable<ProduceObservationContext['fingerprintIndex']> {
+    const fingerprints = new Map<string, ActiveClaimVersion>();
+    const ids = new Map<string, ActiveClaimVersion>();
+    return {
+      activeByFingerprint: fp => fingerprints.get(fp) ?? byFingerprint.get(fp) ?? ctx.fingerprintIndex.activeByFingerprint(fp),
+      activeByClaimId: id => ids.get(id) ?? byId.get(id) ?? ctx.fingerprintIndex.activeByClaimId(id),
+      upsertVersion(record) {
+        if (record.state !== 'active') return;
+        fingerprints.set(record.fingerprint, record);
+        ids.set(record.claim_id, record);
+      },
+    };
+  }
 
   for (const job of jobs) {
     const obs = obsById.get(job.observation_id);
@@ -165,16 +182,20 @@ export async function runCompileBatch(
           contexts.set(obs.scope, active);
         }
         if (isContextOnlyObservation(obs, active)) {
-          pendingOpEntries.push(reflectReceipt(obs, actorId, 'ignored_context_only', { candidates_found: 0, claim_versions_written: 0 }));
-          processedCount++;
+          pending.push({
+            id: obs.id, records: [],
+            receipt: reflectReceipt(obs, actorId, 'ignored_context_only', { candidates_found: 0, claim_versions_written: 0 }),
+          });
           continue;
         }
       }
       const bodyText = observationBodyText(obs);
       if (!bodyText || bodyText.length < 10) {
         // Observed but not extractable — resolution is terminal, not a failure.
-        pendingOpEntries.push(reflectReceipt(obs, actorId, 'ignored_short_content', { candidates_found: 0, claim_versions_written: 0 }));
-        processedCount++;
+        pending.push({
+          id: obs.id, records: [],
+          receipt: reflectReceipt(obs, actorId, 'ignored_short_content', { candidates_found: 0, claim_versions_written: 0 }),
+        });
         continue;
       }
 
@@ -185,54 +206,68 @@ export async function runCompileBatch(
         useLLM: opts.useLLM === true,
         podActorId: actorId,
         commitTs: new Date().toISOString(),
-        fingerprintIndex: ctx.fingerprintIndex,
+        fingerprintIndex: isolatedFingerprints(),
       });
-      // The owner can retire this evidence while extraction yields.
-      if (ctx.layer0.getEffectiveStatus(obs.id) !== 'accepted') {
-        ctx.queue.complete(job.observation_id);
-        continue;
-      }
-      for (const { record, isNew } of production.records) {
-        pendingRecords.push(record);
-        pendingOpEntries.push(buildReflectClaimOpEntry(record));
-        if (isNew) newClaims++;
-        claimVersionsWritten++;
-      }
-      pendingOpEntries.push(reflectReceipt(obs, actorId, production.outcome, {
+      const receipt = reflectReceipt(obs, actorId, production.outcome, {
         candidates_found: production.candidates_found,
         claim_versions_written: production.records.length,
-        // Same audit detail as the synchronous handler: a fact-identity decision that
-        // suppressed a creation must be visible on the receipt (F1 / ADR-0005 D7).
-        ...(production.fact_identity.length > 0
-          ? { fact_identity_matches: production.fact_identity }
-          : {}),
-      }));
-      processedCount++;
+        ...(production.fact_identity.length > 0 ? { fact_identity_matches: production.fact_identity } : {}),
+      });
+      for (const { record } of production.records) {
+        byFingerprint.set(record.fingerprint, record);
+        byId.set(record.claim_id, record);
+      }
+      pending.push({ id: obs.id, records: production.records, receipt });
     } catch (error) {
-      // Per-observation fault isolation: one bad observation never fails the
-      // batch. FAILED stays raw-searchable forever (spec §10a) and the queue
-      // keeps the durable ledger entry for audit + explicit retry.
-      const label = errorLabel(error);
-      ctx.queue.fail(job.observation_id, label);
-      ctx.searchIndex.updateObservationFreshness(job.observation_id, 'FAILED');
-      pendingOpEntries.push({
-        operation_id: nextOperationId(),
-        actor_id: actorId,
-        timestamp: new Date().toISOString(),
-        op: 'reflect.auto',
-        details: {
-          reflection_complete: false,
-          outcome: 'failed',
-          freshness: 'FAILED',
-          observation_id: job.observation_id,
-          scope: job.scope,
-          error: label,
+      const failure = errorLabel(error);
+      pending.push({
+        id: obs.id, records: [], failure,
+        receipt: {
+          operation_id: nextOperationId(),
+          actor_id: actorId,
+          timestamp: new Date().toISOString(),
+          op: 'reflect.auto',
+          details: {
+            reflection_complete: false,
+            outcome: 'failed',
+            freshness: 'FAILED',
+            observation_id: obs.id,
+            scope: job.scope,
+            error: failure,
+          },
         },
       });
-      failedCount++;
-      failedObservationIds.push(job.observation_id);
-      continue;
     }
+  }
+
+  // Extraction may yield for a different observation *after* this one
+  // finished. Revalidate the whole batch at the last synchronous boundary.
+  // A surviving version that corroborated discarded work must start again
+  // against the committed fingerprints. No skipped version or link is safe.
+  const discarded = new Set(pending.filter(job =>
+    ctx.layer0.getEffectiveStatus(job.id) !== 'accepted').map(job => job.id));
+  const live = pending.filter(job => {
+    if (discarded.has(job.id)) {
+      ctx.queue.complete(job.id);
+      return false;
+    }
+    if (job.records.some(({ record }) => record.derived_from.some(id => discarded.has(id)))) {
+      discarded.add(job.id);
+      ctx.queue.defer(job.id);
+      return false;
+    }
+    return true;
+  });
+  const pendingRecords: ActiveClaimVersion[] = [];
+  const pendingOpEntries: OpLogEntry[] = [];
+  let newClaims = 0;
+  for (const job of live) {
+    for (const { record, isNew } of job.records) {
+      pendingRecords.push(record);
+      pendingOpEntries.push(buildReflectClaimOpEntry(record));
+      if (isNew) newClaims++;
+    }
+    pendingOpEntries.push(job.receipt);
   }
 
   // Commit: batched appends (one fsync per month/day file), THEN close the
@@ -240,6 +275,7 @@ export async function runCompileBatch(
   // re-runs the job idempotently instead of losing the claims.
   if (pendingRecords.length > 0 || pendingOpEntries.length > 0) {
     commitReflectClaimBatch(ctx.dataDir, pendingRecords, pendingOpEntries, commitCtx);
+    for (const record of pendingRecords) ctx.fingerprintIndex.upsertVersion(record);
     // Mirror the new versions into the L1 store. One transaction per
     // connection: the store and the search index share the SQLite FILE but
     // use separate connections, so each writes inside its own transaction
@@ -256,13 +292,16 @@ export async function runCompileBatch(
   }
 
   const succeededJobIds: string[] = [];
-  for (const jobSucceeded of jobs) {
-    if (failedObservationIds.includes(jobSucceeded.observation_id)) continue;
-    if (!obsById.has(jobSucceeded.observation_id)) continue;
-    const obs = obsById.get(jobSucceeded.observation_id)!;
-    if (obs.status !== 'accepted' || ctx.layer0.getEffectiveStatus(obs.id) !== 'accepted') continue;
-    ctx.queue.complete(jobSucceeded.observation_id);
-    succeededJobIds.push(jobSucceeded.observation_id);
+  const failedObservationIds: string[] = [];
+  for (const job of live) {
+    if (job.failure !== undefined) {
+      ctx.queue.fail(job.id, job.failure);
+      ctx.searchIndex.updateObservationFreshness(job.id, 'FAILED');
+      failedObservationIds.push(job.id);
+    } else {
+      ctx.queue.complete(job.id);
+      succeededJobIds.push(job.id);
+    }
   }
   if (succeededJobIds.length > 0) {
     ctx.searchIndex.updateObservationsFreshness(succeededJobIds, 'EXTRACTED');
@@ -270,11 +309,11 @@ export async function runCompileBatch(
 
   return {
     claimed: jobs.length,
-    processed: processedCount,
+    processed: succeededJobIds.length,
     new_claims: newClaims,
-    claim_versions_written: claimVersionsWritten,
-    extracted: processedCount,
-    failed: failedCount,
+    claim_versions_written: pendingRecords.length,
+    extracted: succeededJobIds.length,
+    failed: failedObservationIds.length,
     failed_observation_ids: failedObservationIds,
   };
 }
