@@ -14,6 +14,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { SmartwareCore } from '../../src/core.js';
+import { produceObservationClaims } from '../../src/protocol/reflect.js';
 import { handleObserve } from '../../src/protocol/observe.js';
 import { Layer0Index } from '../../src/layer0/index.js';
 import { ClaimStore } from '../../src/layer1/store.js';
@@ -276,4 +277,139 @@ it('reports FIFO boundaries to hosts and reconciles completed observations', asy
     informed_by: [claim.claim_id], content: { format: 'text/plain', body: 'Project Redwood is approved.' } });
   await core.drainCompileQueue();
   expect(core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'] }).claims).toHaveLength(1);
+});
+
+describe('owner retry of one failed extraction', () => {
+  const fault = { useLLM: false, produce: async () => { throw new Error('fixture extraction failed'); } };
+  const observe = (core: SmartwareCore, label: string, sensitive = false) => core.observe({
+    actor: OWNER, type: 'message', scope: 'personal', sensitive,
+    content: { format: 'text/plain', body: 'Decision: Keep all ' + label + ' schedules in the Atlas calendar.' },
+  });
+
+  it('recovers only the exact failed observation, once, including after a rebuild', async () => {
+    const core = await openCore();
+    const first = await observe(core, 'transport');
+    const second = await observe(core, 'delivery');
+    expect((await core.drainCompileQueue(fault))?.failed).toBe(2);
+    const fresh = await observe(core, 'meeting');
+    const review = { actor: OWNER, observation_id: first.id, scope: 'personal' };
+    await expect(core.retryFailedObservation({ ...review, actor: { ...OWNER, id: 'agent:other', type: 'agent' } }))
+      .rejects.toMatchObject({ code: 'owner_required' });
+    await expect(core.retryFailedObservation({ ...review, actor: { ...OWNER, type: 'agent' } }))
+      .rejects.toMatchObject({ code: 'owner_required' });
+    for (const request of [
+      { ...review, scope: 'workspace' }, { ...review, observation_id: 'missing' }, { ...review, observation_id: fresh.id },
+    ]) expect(await core.retryFailedObservation(request)).toBeNull();
+    expect(core.getObservationFreshness(first.id)).toBe('FAILED');
+    const outcomes = await Promise.all([core.retryFailedObservation(review), core.retryFailedObservation(review)]);
+    expect(outcomes).toEqual([expect.objectContaining({ claimed: 1, processed: 1, failed: 0 }), null]);
+    expect(await core.retryFailedObservation(review)).toBeNull();
+    expect(core.getObservationFreshness(first.id)).toBe('EXTRACTED');
+    expect(core.getObservationFreshness(second.id)).toBe('FAILED');
+    expect(core.getObservationFreshness(fresh.id)).toBe('unverified');
+    const dataDir = core.getConfig().data_dir;
+    core.close();
+    opened.pop();
+    fs.rmSync(defaultCompileQueuePath(dataDir), { force: true });
+    const reopened = await SmartwareCore.open({ dataDir, ownerId: OWNER.id });
+    opened.push(reopened);
+    expect(reopened.getObservationFreshness(first.id)).toBe('EXTRACTED');
+    expect(reopened.getObservationFreshness(second.id)).toBe('FAILED');
+    expect(reopened.compileQueueStats()?.statuses).toMatchObject({ failed: 1, pending: 1, done: 1 });
+  });
+
+  it('never retries forgotten or private evidence or treats a freshness label alone as a job', async () => {
+    const core = await openCore();
+    const first = await observe(core, 'weekday');
+    const privateNote = await observe(core, 'weekend', true);
+    expect((await core.drainCompileQueue(fault))?.failed).toBe(2);
+    const fresh = await observe(core, 'travel');
+    core.markObservationFreshness(fresh.id, 'FAILED');
+    await core.forget({ actor: OWNER, target: { type: 'observation', id: first.id }, mode: 'tombstone', reason: 'Withdrawn' });
+    for (const item of [first, privateNote, fresh]) {
+      expect(await core.retryFailedObservation({ actor: OWNER, scope: 'personal', observation_id: item.id })).toBeNull();
+    }
+    expect(core.compileQueueStats()?.statuses.running).toBe(0);
+  });
+});
+
+describe('retiring evidence during a batch', () => {
+  const observe = (core: SmartwareCore, body: string, source_id: string) => core.observe({
+    actor: OWNER, type: 'message', scope: 'personal', source_id,
+    content: { format: 'text/plain', body },
+  });
+  const retire = (core: SmartwareCore, id: string) => core.forget({
+    actor: OWNER, target: { type: 'observation', id }, mode: 'tombstone', reason: 'Withdrawn',
+  });
+  const receipts = (core: SmartwareCore) => [...readAllOpLogEntries(path.join(core.getConfig().data_dir, 'operations'))]
+    .filter(entry => entry.op === 'reflect.auto' && entry.details?.observation_id).map(entry => entry.details!.observation_id);
+
+  it('drops completed work retired while the next observation yields, including staged fingerprints', async () => {
+    const core = await openCore();
+    const body = 'Decision: Keep the transit schedule in the Atlas calendar.';
+    await observe(core, body, 'transit');
+    await observe(core, 'Decision: Put all incident reports in the Orange archive.', 'reports');
+    const ids: string[] = [];
+    let retiredBody = '';
+    const produce: typeof produceObservationClaims = async (obs, text, ctx) => {
+      ids.push(obs.id);
+      if (ids.length === 1) retiredBody = text;
+      if (ids.length === 2) await retire(core, ids[0]!);
+      const output = await produceObservationClaims(obs, text, ctx);
+      expect(output.records.length).toBeGreaterThan(0);
+      return output;
+    };
+    const options = { produce, useLLM: false };
+    const batch = await core.drainCompileQueue(options);
+    expect(batch).toMatchObject({ claimed: 2, processed: 1, extracted: 1, failed: 0 });
+    expect(core.compileQueueStats()?.statuses).toMatchObject({ running: 0, done: 2, failed: 0 });
+    expect(core.getObservationFreshness(ids[0]!)).toBeNull();
+    expect(receipts(core)).toEqual([ids[1]]);
+    const replacement = await observe(core, retiredBody, 'replacement');
+    const next = await core.drainCompileQueue({ useLLM: false });
+    expect(next?.new_claims).toBeGreaterThan(0);
+    const graph = core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'] });
+    const sources = graph.claims.flatMap(claim => claim.provenance.observation_ids);
+    expect(sources).toContain(replacement.id);
+    expect(sources).not.toContain(ids[0]);
+  });
+
+  it('does not mark an observation failed if extraction rejects after retirement', async () => {
+    const core = await openCore();
+    const note = await observe(core, 'Decision: Keep receipts with the monthly report.', 'reports');
+    const options = { useLLM: false, produce: async () => {
+      await retire(core, note.id);
+      throw new Error('extraction ended after withdrawal');
+    } };
+    expect(await core.drainCompileQueue(options)).toMatchObject({
+      claimed: 1, processed: 0, failed: 0, failed_observation_ids: [], claim_versions_written: 0,
+    });
+    expect(core.compileQueueStats()?.statuses).toMatchObject({ running: 0, done: 1, failed: 0 });
+    expect(core.getObservationFreshness(note.id)).toBeNull();
+    expect(receipts(core)).toEqual([]);
+  });
+
+  it('reprocesses a surviving corroboration without the withdrawn first source', async () => {
+    const core = await openCore();
+    const body = 'Decision: Keep the transit schedule in the Atlas calendar.';
+    await observe(core, body, 'transit-one');
+    await observe(core, body, 'transit-two');
+    const ids: string[] = [];
+    const produce: typeof produceObservationClaims = async (obs, text, ctx) => {
+      ids.push(obs.id);
+      const result = await produceObservationClaims(obs, text, ctx);
+      if (ids.length === 2) await retire(core, ids[0]!);
+      return result;
+    };
+    const options = { produce, useLLM: false };
+    expect(await core.drainCompileQueue(options)).toMatchObject({ claimed: 2, processed: 0, failed: 0 });
+    expect(core.compileQueueStats()?.statuses).toMatchObject({ running: 0, done: 1, pending: 1 });
+    expect(receipts(core)).toEqual([]);
+    expect(await core.drainCompileQueue({ useLLM: false })).toMatchObject({ claimed: 1, processed: 1 });
+    expect(receipts(core)).toEqual([ids[1]]);
+    const graph = core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'] });
+    const sources = graph.claims.flatMap(claim => claim.provenance.observation_ids);
+    expect(sources).toContain(ids[1]);
+    expect(sources).not.toContain(ids[0]);
+  });
 });

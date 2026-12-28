@@ -295,7 +295,7 @@ export interface ProduceObservationContext {
   commitTs: string;
   entityHints?: Map<string, { name: string; type: string; predicate?: string; sensitive?: boolean }>;
   /** O(1) fingerprint dedup (spec §11.2). Falls back to JSONL/store scans. */
-  fingerprintIndex?: FingerprintIndex;
+  fingerprintIndex?: Pick<FingerprintIndex, 'activeByFingerprint' | 'activeByClaimId' | 'upsertVersion'>;
 }
 
 /**

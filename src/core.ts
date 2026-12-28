@@ -1289,8 +1289,37 @@ export class SmartwareCore {
     opts: { limit?: number; useLLM?: boolean } = {},
   ): Promise<CompileBatchResult | null> {
     this.fenceGuard('drainCompileQueue');
+    const ctx = this.compileWorkerContext();
+    return ctx ? runCompileBatch(ctx, opts) : null;
+  }
+
+  /**
+   * A local, owner-initiated retry of one failed extraction. An unavailable
+   * queue, changed job, retired evidence or a scope mismatch returns null.
+   * No LLM and no unrelated queued observations participate in a retry.
+   */
+  async retryFailedObservation(params: {
+    actor: Actor;
+    observation_id: string;
+    scope: string;
+  }): Promise<CompileBatchResult | null> {
+    this.fenceGuard('retryFailedObservation');
+    if (params.actor.type !== 'person' || !isOwner(params.actor.id, this.getConfig())) {
+      throw new ProtocolError('owner_required', 'Retrying extraction requires the owner');
+    }
+    const id = params.observation_id;
+    const ctx = this.compileWorkerContext();
+    if (!ctx || !params.scope || this.getObservationFreshness(id) !== 'FAILED'
+        || this.layer0.getEffectiveStatus(id) !== 'accepted') return null;
+    const evidence = this.readObservationEvidence({ actor: params.actor, observation_id: id });
+    if (evidence?.scope !== params.scope || evidence.status !== 'accepted') return null;
+    const result = await runCompileBatch(ctx, { useLLM: false }, { observationId: id, scope: params.scope });
+    return result.claimed === 1 ? result : null;
+  }
+
+  private compileWorkerContext(): CompileWorkerContext | null {
     if (!this.compileQueue || !this.fingerprintIndex) return null;
-    const ctx: CompileWorkerContext = {
+    return {
       evidenceDir: this.evidenceDir,
       dataDir: this.dataDir,
       layer0: this.layer0,
@@ -1300,8 +1329,8 @@ export class SmartwareCore {
       opsDir: this.opsDir,
       queue: this.compileQueue,
       fingerprintIndex: this.fingerprintIndex,
+      fence: this.mutationFence(),
     };
-    return runCompileBatch(ctx, opts);
   }
 
   /** Local host helpers for publishing change notifications without exposing the backing stores. */

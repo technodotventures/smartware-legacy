@@ -26,8 +26,12 @@ Specification v1.6.16 conformance.
 
 ## Release identity
 
-- The package version is **0.8.2**; `package.json` and `src/version.ts` are kept
+- The package version is **0.8.3**; `package.json` and `src/version.ts` are kept
   in sync and are the single source of truth for the version string.
+- 0.8.3 adds `retryFailedObservation({ actor, observation_id, scope })` for
+  embedded hosts. The owner can retry a failed extraction using local rules.
+  Only live, visible evidence in the specified scope is eligible. A retry
+  preserves the original evidence and uses the existing worker receipts.
 - 0.8.2 preserves the v0.5.0 protocol. Private observations require the
   owner's explicit sensitive opt-in across raw and derived reads. A compile
   request for one scope processes only live evidence in that scope. The

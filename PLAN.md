@@ -11,8 +11,14 @@ this file as it works.
 
 ## Remember what happened, once {#evidence}
 tech: L0 append-only observation log and the storage durability around it (integrity chain, idempotency, fencing)
-files: [src/layer0/**, src/storage/**, docs/atomicity.md]
+files: [src/core.ts, src/compile_queue/**, src/layer0/**, src/storage/**, docs/atomicity.md]
 links: [claims]
+- [x] Drop extraction results when the owner removes a note during processing {#retire-extraction}
+  by: codex
+  from: agent
+- [x] Retry one failed extraction without changing other observations {#retry-extraction}
+  by: codex
+  from: agent
 - [x] Preserve the evidence chain across overlapping saves with operation IDs {#concurrent-observe}
   by: codex
   from: agent
@@ -112,7 +118,10 @@ links: [governance]
 tech: evidence-gated activation, conformance, and the substrate journal/status loop
 files: [benchmarks/**, scripts/substrate-*.mjs, docs/conformance-status.md, docs/journal/**, docs/substrate.json]
 links: [claims, recall, governance]
-- [~] Verify and publish maintenance release 0.8.2 {#release-082}
+- [x] Verify maintenance release 0.8.3 {#release-083}
+  by: codex
+  from: agent
+- [x] Verify and publish maintenance release 0.8.2 on GitHub {#release-082}
   by: codex
   from: agent
 - [x] Activation fails closed until held-out evidence passes every gate {#substrate-gates}
@@ -126,5 +135,6 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-28: Keep extraction retries local and owner initiated. Retry only a live failed observation in the requested scope using the existing worker, receipt and freshness rules.
 - 2026-12-28: Keep the maintenance release compatible with existing 0.8 data. Changes to search, extraction and read filters must preserve existing wire and storage formats.
 - 2026-09-17: First PLAN.md backfill (Optimus, for the agenttrail board). Every ticked task cites the file or ADR that proves it; where code and prose disagreed, the code won. Six lanes were in flight when this map was drawn and carry their owning lane in a by: line: retention op ids (smarty), L1 replay ids (tech-head), frontmatter write residuals (neo), storage fencing residuals (neo), ops enum symmetry (neo), host lane identity (later merged into the ADR refile below). The ADR renames staged in this tree (0005→0019, 0008→0020, 0010→0021, 0011→0022, 0013→0023) are unlanded; the refile task tracks them. Left unchecked where evidence was not at hand; the fleet should extend the component notes as those lanes land.
