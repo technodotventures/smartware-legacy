@@ -71,7 +71,7 @@ function jaroWinkler(s1: string, s2: string): number {
 }
 
 function normalise(name: string): string {
-  return name.toLowerCase().trim().replace(/[^a-z0-9]/g, ' ').replace(/\s+/g, ' ');
+  return name.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
 }
 
 /** Default thresholds when entity_resolution config is not set */
@@ -98,7 +98,7 @@ export function resolveEntity(
   }
 
   // 2. Normalised exact match check (cross-type: allow matching regardless of type)
-  const normName = normalise(name);
+  const normName = normalise(name) || name;
   const allEntities = store.getAllEntities(scope);
 
   for (const entity of allEntities) {

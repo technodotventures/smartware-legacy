@@ -564,8 +564,9 @@ try {
       actor: ava.staff[0].actor, target_claim_id: wrongRow.claim.id,
       corrected_object: { type: 'text', value: facts.ava.value }, reason: 'wrong',
     });
+    // The correction audit observation is private even when the claim is shared.
     const audit = corrected.ok
-      ? await avaReplicas.a.describeProvenance({ actor: ava.owner, observation_id: corrected.audit_observation_id })
+      ? await avaReplicas.a.describeProvenance({ actor: ava.owner, observation_id: corrected.audit_observation_id, include_sensitive: true })
       : null;
     const recallCorrected = await avaReplicas.a.handleRecall({ actor: ava.owner, client: 'acme', query: 'Acme renewal', limit: 10 });
     const stillWrong = recallCorrected.results.filter(r => r.claim?.predicate === 'renewal_date'

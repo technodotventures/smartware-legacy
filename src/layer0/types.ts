@@ -126,6 +126,12 @@ export interface Observation {
   };
 }
 
+// Private evidence uses the same read and model boundary as sensitive
+// evidence. Derive this flag on every read so old records stay protected.
+export function restrictedObservation(obs: Pick<Observation, 'visibility' | 'policy'>): boolean {
+  return obs.policy.sensitive || obs.visibility === 'private';
+}
+
 // State transition matrix
 export const TERMINAL_STATES = new Set<EffectiveStatus>(['tombstoned', 'redacted', 'rejected', 'erased']);
 

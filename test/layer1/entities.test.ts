@@ -55,3 +55,15 @@ describe('resolveEntity', () => {
     expect(diff.isNew).toBe(true);
   });
 });
+
+it('keeps different non-Latin names and their wiki pages separate', async () => {
+  const { entitySlug } = await import('../../src/layer2/paths.js');
+  const names = ['تهران', '東京', '上海', 'Москва'];
+  const ids = names.map(name => resolveEntity(name, 'concept', 'personal', store).id);
+  expect(new Set(ids).size).toBe(names.length);
+  const slugs = names.map(entitySlug);
+  expect(new Set(slugs).size).toBe(names.length);
+  for (const slug of slugs) expect(slug).toMatch(/^[a-z0-9-]+$/);
+  expect(resolveEntity('МОСКВА', 'concept', 'personal', store).id).toBe(ids[3]);
+  expect(entitySlug('Project Atlas')).toBe('project-atlas');
+});

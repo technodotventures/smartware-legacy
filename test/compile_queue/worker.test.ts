@@ -256,3 +256,24 @@ describe('compile worker failure isolation', () => {
     f.searchIndex.close();
   });
 });
+
+it('reports FIFO boundaries to hosts and reconciles completed observations', async () => {
+  const core = await openCore();
+  const first = await core.observe({ actor: OWNER, scope: 'personal', type: 'message',
+    content: { format: 'text/plain', body: 'Project Sequoia is approved.' } });
+  await core.observe({ actor: OWNER, scope: 'workspace', type: 'message',
+    content: { format: 'text/plain', body: 'Project Cedar is approved.' } });
+  const queue = core.compileQueueOverview();
+  expect(queue?.counts).toContainEqual({ scope: 'personal', status: 'pending', count: 1 });
+  expect(queue?.pending_scopes.sort()).toEqual(['personal', 'workspace']);
+  await core.compile({ actor: OWNER, scope: 'personal' });
+  core.reconcileCompileQueue();
+  expect(core.compileQueueOverview()?.pending_scopes).toEqual(['workspace']);
+  expect(core.observationScope(first.id)).toBe('personal');
+  const claim = core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'] }).claims[0]!;
+  expect(core.claimScope(claim.claim_id)).toBe('personal');
+  await core.observe({ actor: OWNER, scope: 'personal', type: 'message',
+    informed_by: [claim.claim_id], content: { format: 'text/plain', body: 'Project Redwood is approved.' } });
+  await core.drainCompileQueue();
+  expect(core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'] }).claims).toHaveLength(1);
+});

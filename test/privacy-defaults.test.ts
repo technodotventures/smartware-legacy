@@ -119,3 +119,73 @@ describe('private-by-default reflection', () => {
     });
   });
 });
+
+describe('owner-only observations', () => {
+  const owner = { id: 'user:owner', type: 'person', display_name: 'Owner' };
+  const agent = { id: 'agent:reader', type: 'agent', display_name: 'Reader' };
+  const scope = 'workspace';
+  it('keeps private evidence and its claims out of each shared read, before and after compilation', async () => {
+    const core = await openCore();
+    core.ensureTrustedClientGrant(agent.id, 'agent', [scope]);
+    const before = core.activitySequence();
+    const note = await core.observe({
+      actor: owner, scope, type: 'message', visibility: 'private',
+      content: { format: 'text/plain', body: 'Project Hemlock is approved.' },
+    });
+    expect(core.activitySequence()).toBeGreaterThan(before);
+    expect(core.searchObservations({ actor: agent, query: 'Hemlock', scope, includeSensitive: true })).toEqual([]);
+    expect(core.readObservationEvidence({ actor: agent, observation_id: note.id, include_sensitive: true })).toBeNull();
+    expect(core.listActivity({ actor: agent, scope, includeSensitive: true })).toEqual([]);
+    expect(core.searchObservations({ actor: owner, query: 'Hemlock', scope, includeSensitive: true })).toMatchObject([{ id: note.id }]);
+    const fetched = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected remote call'));
+    const config = core.getConfig();
+    config.llm = { provider: 'openai', model: 'test-model' };
+    saveConfig(config.data_dir, config);
+    await core.reflect({ actor: owner, scope, use_llm: true });
+    expect(fetched).not.toHaveBeenCalled();
+    const ownGraph = core.readKnowledgeGraph({ actor: owner, scopes: [scope], include_sensitive: true });
+    expect(ownGraph.claims.length).toBeGreaterThan(0);
+    for (const check of [core, await SmartwareCore.open({ dataDir: config.data_dir, ownerId: owner.id })]) {
+      if (check !== core) opened.push(check);
+      expect(check.readKnowledgeGraph({ actor: agent, scopes: [scope], include_sensitive: true }).claims).toEqual([]);
+      expect((await check.query({ actor: agent, scope, query: 'Hemlock', include_sensitive: true })).results).toEqual([]);
+      expect(check.prepareSemanticDocuments({ actor: agent, scope, include_sensitive: true })).toEqual([]);
+      expect(check.searchObservations({ actor: agent, query: 'Hemlock', scope })).toEqual([]);
+    }
+  });
+});
+
+it('only compiles live evidence from the requested scope', async () => {
+  const core = await openCore();
+  const actor = { id: 'user:owner', type: 'person' as const, display_name: 'Owner' };
+  const scope = 'workspace';
+  core.ensureScopes([{ id: 'workspace/client', parent: scope, visibility_default: 'scope' }]);
+  await core.observe({ actor, scope: 'workspace/client', type: 'message', content: { format: 'text/plain', body: 'Project Acacia is approved.' } });
+  const note = await core.observe({ actor, scope, type: 'message', content: { format: 'text/plain', body: 'Project Pine is approved.' } });
+  await core.forget({ actor, target_obs_id: note.id, mode: 'tombstone', reason: 'Deleted by owner' });
+  const reflected = await core.reflect({ actor, scope, use_llm: false });
+  expect(reflected.claims_created).toBe(0);
+  expect(core.readKnowledgeGraph({ actor, scopes: [scope, 'workspace/client'] }).claims).toEqual([]);
+  expect((await core.reflect({ actor, scope: 'workspace/client' })).claims_created).toBe(1);
+});
+
+it('compiling two identically named subjects preserves the page for each scope', async () => {
+  const core = await openCore();
+  const actor = { id: 'user:owner', type: 'person' as const, display_name: 'Owner' };
+  const statements = [['workspace', 'approved'], ['personal', 'cancelled']] as const;
+  for (const [scope, status] of statements) {
+    await core.observe({
+      actor, scope, type: 'message', content: { format: 'text/plain', body: 'Project Pine is ' + status + '.' },
+    });
+    await core.compile({ actor, scope });
+  }
+  for (const [scope, status] of statements) {
+    const page = await core.read({ actor, scope, entity_name: 'Project Pine', resolution: 'full' });
+    expect(page.scope).toBe(scope);
+    await expect(core.read({ actor, scope: scope === 'workspace' ? 'personal' : 'workspace', entity_id: page.entity_id }))
+      .rejects.toMatchObject({ code: 'not_found' });
+    expect(page.content).toContain(status);
+    const browse = await core.read({ actor, scope });
+    expect(browse.entities[0].oneliner).toContain(status);
+  }
+});

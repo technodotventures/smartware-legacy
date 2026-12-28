@@ -4,6 +4,7 @@
 //   1. Entity read — given entity_id or entity_name, return the compiled page
 //   2. Scope browse — given scope (no entity_id), list all entities in that scope
 
+import { resolveEntityPage } from '../layer2/entity-page.js';
 import fs from 'fs';
 import path from 'path';
 import type { Actor } from '../layer0/types.js';
@@ -15,7 +16,7 @@ import {
   readPageFile,
   stripEnvelopeBlock,
 } from '../layer2/envelope.js';
-import { PAGE_CATEGORY_DIRS, entityPagePath, entitySlug } from '../layer2/paths.js';
+import { PAGE_CATEGORY_DIRS } from '../layer2/paths.js';
 import type { PageFile } from '../layer2/types.js';
 import { requireGrant, ProtocolError } from '../auth/middleware.js';
 import { isOwner } from '../auth/grants.js';
@@ -119,6 +120,11 @@ export async function handleRead(
   const { frontmatter, envelope } = page;
   const scope = pageScope(page);
 
+  // Session capability was checked against the requested scope. An ID
+  // cannot be used to redirect the read into another granted scope.
+  if (params.scope !== undefined && params.scope !== scope) {
+    throw new ProtocolError('not_found', 'No matching page in the requested scope');
+  }
   // Check grant on the page's scope
   requireGrant(actorId, 'read', scope, config);
 
@@ -127,7 +133,7 @@ export async function handleRead(
   // cached flag is the only signal left, and it is used fail-closed. Non-owners are never
   // permitted, regardless of the flag.
   const activeClaims = store && scope
-    ? store.getActiveClaims(scope).filter(claim => claim.subject_id === entityId && claim.status === 'active')
+    ? store.getClaimsBySubject(entityId, 'active').filter(claim => claim.scope === scope)
     : [];
   const sensitive = activeClaims.length > 0
     ? activeClaims.some(claim => claim.sensitive)
@@ -152,13 +158,12 @@ export async function handleRead(
 
   switch (params.resolution ?? 'full') {
     case 'oneliner': {
-      // First non-empty line after frontmatter
-      content = lines.find(l => l.trim() !== '') ?? '';
+      content = pageSummary(page, lines);
       break;
     }
     case 'paragraph': {
       // First paragraph (up to first blank line after content starts)
-      const startIdx = lines.findIndex(l => l.trim() !== '');
+      const startIdx = lines.findIndex(l => l.trim() !== '' && !/^#{1,6}\s/.test(l));
       if (startIdx === -1) { content = ''; break; }
       const endIdx = lines.findIndex((l, i) => i > startIdx + 1 && l.trim() === '');
       content = lines.slice(startIdx, endIdx === -1 ? startIdx + 5 : endIdx).join('\n');
@@ -179,6 +184,12 @@ export async function handleRead(
       ? Math.round((activeClaims.reduce((sum, claim) => sum + claim.confidence, 0) / activeClaims.length) * 1000) / 1000
       : bucketToConfidence(pageConfidenceBucket(frontmatter)),
   };
+}
+
+function pageSummary(page: PageFile, lines: string[]): string {
+  const summary = page.frontmatter['summary'];
+  if (typeof summary === 'string' && summary.trim()) return summary.trim();
+  return lines.find(line => line.trim() && !/^#{1,6}\s/.test(line)) ?? '';
 }
 
 /** The page's scope — the published field, with the pre-fix shape as the fallback. */
@@ -241,8 +252,7 @@ function browseScopeEntities(
 
   const results: ScopeBrowseResult['entities'] = [];
   for (const entity of entities) {
-    const claims = store.getActiveClaims(entity.scope)
-      .filter(c => c.subject_id === entity.id && c.status === 'active');
+    const claims = store.getClaimsBySubject(entity.id, 'active').filter(c => c.scope === entity.scope);
     if (claims.length === 0) continue;
 
     // Sensitive entities require the opt-in flag AND owner privileges — mirror
@@ -261,8 +271,8 @@ function browseScopeEntities(
         const raw = fs.readFileSync(pagePath, 'utf-8');
         const page = readPageFile(raw);
         if (page) {
-          const lines = page.body.split('\n');
-          oneliner = lines.find(l => l.trim() !== '') ?? '';
+          const lines = stripEnvelopeBlock(page.body).split('\n');
+          oneliner = pageSummary(page, lines);
         }
       } catch { /* skip if page unreadable */ }
     }
@@ -314,11 +324,10 @@ function findEntityPage(wikiDir: string, entityId: string, store?: ClaimStore): 
   if (store) {
     const entity = store.getEntity(entityId);
     if (entity) {
-      const direct = entityPagePath(wikiDir, entity);
+      const direct = resolveEntityPage(wikiDir, entity);
       if (fs.existsSync(direct)) return direct;
-      const slug = entitySlug(entity.canonical_name);
       for (const dir of PAGE_CATEGORY_DIRS) {
-        const candidate = path.join(wikiDir, dir, `${slug}.md`);
+        const candidate = resolveEntityPage(wikiDir, entity, dir);
         if (fs.existsSync(candidate)) return candidate;
       }
     }
@@ -328,6 +337,7 @@ function findEntityPage(wikiDir: string, entityId: string, store?: ClaimStore): 
     if (!fs.existsSync(dir)) return null;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) {
+        if (entry.name.startsWith('.')) continue;
         const found = search(path.join(dir, entry.name));
         if (found) return found;
       } else if (entry.name.endsWith('.md')) {

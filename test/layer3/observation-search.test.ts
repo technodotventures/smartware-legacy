@@ -248,3 +248,32 @@ describe('syncObservationsFromEvidence wipe-and-rebuild', () => {
     expect(searchIndex.searchObservations('needle', 'personal')).toHaveLength(0);
   });
 });
+
+describe('multilingual recall', () => {
+  it.each([
+    ['من در تهران زندگی می‌کنم', 'تهران'],
+    ['我住在墨尔本市区', '墨尔本'],
+    ['我住在墨尔本市区', '墨尔本市区'],
+    ['私は東京に住んでいます。', '東京'],
+    ['東京タワーに行きます', 'タワー'],
+    ['Привет, мой любимый цвет синий.', 'ПРИВЕТ'],
+    ['Je préfère le café.', 'café'],
+    ['وصلت إلى القاهرة البارحة', 'القاهرة'],
+    ['मैं दिल्ली में रहता हूं', 'दिल्ली'],
+    ['My AI東京 meetup', 'AI 東京'],
+  ])('finds %s by %s without changing evidence', (body, query) => {
+    const obs = makeObservation({content: {format: 'text/plain', body}});
+    searchIndex.indexObservation(observationToIndexRow(obs));
+    searchIndex.indexObservation(observationToIndexRow(makeObservation()));
+    expect(searchIndex.searchObservations(query, 'personal')).toMatchObject([{ obs_id: obs.id, content: body }]);
+    expect(searchIndex.searchObservations(query, 'workspace')).toEqual([]);
+    searchIndex.indexClaim('claim-one', 'Test', 'personal', body);
+    expect(searchIndex.search(query, 'personal')).toMatchObject([{ entity_id: 'claim-one' }]);
+  });
+  it('requires contiguous substrings in unspaced scripts', () => {
+    searchIndex.indexObservation(observationToIndexRow(makeObservation({
+      content: {format: 'text/plain', body: '你好世界！世界和平'},
+    })));
+    expect(searchIndex.searchObservations('你好世界和平', 'personal')).toEqual([]);
+  });
+});

@@ -7,6 +7,7 @@
 //     Does NOT admit epistemic relations or elevate confidence/tag.
 //   - Explicit review/commit: rides REVISE in beta (§9).
 
+import { restrictedObservation } from '../layer0/types.js';
 import { dirname } from 'node:path';
 
 import type { Layer0Index } from '../layer0/index.js';
@@ -329,7 +330,7 @@ export async function produceObservationClaims(
         t_valid_to: { value: null, state: 'null' },
         epistemic: 'system_generated',
         confidence: 0.5,
-        sensitive: obs.policy.sensitive,
+        sensitive: restrictedObservation(obs),
         extraction: {
           method: 'deterministic',
           model: null,
@@ -357,14 +358,19 @@ export async function produceObservationClaims(
   let llm_failed = false;
   let llm_skippedsensitive = false;
   if (!isSessionCheckpointContent(obs.content.body) && ctx.useLLM && ctx.config.llm.provider !== 'none') {
-    if (obs.policy.sensitive) {
+    if (restrictedObservation(obs)) {
       llm_skippedsensitive = true;
     } else {
       llm_tried = true;
       try {
+        // Old or protected entities must not leak through the entity hints
+        // sent while extracting an unrelated public observation.
+        const activeClaims = ctx.store.getActiveClaims(obs.scope);
+        const allowed = new Set(activeClaims.map(c => c.subject_id));
+        for (const claim of activeClaims) if (claim.sensitive) allowed.delete(claim.subject_id);
         const llmResult = await extractClaimsLLM(
           bodyText, obs.scope, obs.source.observed_at,
-          ctx.store.getAllEntities(obs.scope), ctx.config,
+          ctx.store.getAllEntities(obs.scope).filter(entity => allowed.has(entity.id)), ctx.config,
         );
         llmClaims = llmResult.claims;
       } catch {
@@ -397,7 +403,7 @@ export async function produceObservationClaims(
       name: claim.subject_name,
       type: claim.subject_type ?? extractedEntity?.type ?? 'concept',
     };
-    const sensitive = obs.policy.sensitive || claim.sensitive;
+    const sensitive = restrictedObservation(obs) || claim.sensitive;
 
     /**
      * Attach this observation to an existing claim: refresh the entity hint the commit
@@ -421,6 +427,7 @@ export async function produceObservationClaims(
       // an existing claim must not release a duplicate resolution.
       const extended: ActiveClaimVersion = {
         ...existing,
+        ...(sensitive && existing.semantic ? { semantic: { ...existing.semantic, sensitive: true } } : {}),
         version: existing.version + 1,
         derived_from: [...existing.derived_from, obs.id],
         version_at: ctx.commitTs,
@@ -973,7 +980,8 @@ async function reflectAutoCreateClaims(
     for (const obs of allObservations) {
       if (obs.status !== 'accepted') continue;
       if (obs.type === 'claim_extracted' || obs.type === 'correction' || obs.type === 'tombstone') continue;
-      if (scope && obs.scope !== scope && !obs.scope.endsWith('/' + scope) && !obs.scope.startsWith(scope + '/')) continue;
+      if (scope && obs.scope !== scope) continue;
+      if (layer0.getEffectiveStatus(obs.id) !== 'accepted') continue;
       if (processedObsIds.has(obs.id)) continue;
       if (isContextOnlyObservation(obs, contextClaimIds)) {
         markComplete(obs.id, obs.scope, 'ignored_context_only');

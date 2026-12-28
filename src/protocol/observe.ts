@@ -366,7 +366,8 @@ export async function handleObserve(
     : null;
   if (intent && opsDir) {
     persistOperationIntent(opsDir, intent, true);
-    await commitHooks?.afterIntent?.(intent);
+    // Awaiting a missing hook still lets another save run, and it would take the same sequence.
+    if (commitHooks?.afterIntent) await commitHooks.afterIntent(intent);
   }
   appendObservation(evidenceDir, withIntegrity);
   layer0.insertOrSkip(withIntegrity);

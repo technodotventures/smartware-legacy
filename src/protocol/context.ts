@@ -4,6 +4,7 @@
 // resolved from the same authorized claim snapshot used by RECALL, and pinned
 // relation versions are read from canonical L1 JSONL when available.
 
+import { restrictedObservation } from '../layer0/types.js';
 import type { SmartwareConfig } from '../config.js';
 import type { Layer0Index } from '../layer0/index.js';
 import { readAll } from '../layer0/log.js';
@@ -268,7 +269,7 @@ export async function handleContext(
   const provenance = evidenceDir
     ? [...readAll(evidenceDir)].flatMap(observation => {
       if (!provenanceIds.has(observation.id)) return [];
-      if (observation.policy.sensitive) return [];
+      if (restrictedObservation(observation)) return [];
       if (layer0 && layer0.getEffectiveStatus(observation.id) !== 'accepted') return [];
       return [{
         observation_id: observation.id,

@@ -1,6 +1,6 @@
 # Smartware (legacy)
 
-This repository preserves the TypeScript implementation through v0.8.1.
+This repository preserves the TypeScript implementation through v0.8.2.
 For new projects, start with **[Smartware](https://github.com/technodotventures/smartware)**.
 The setup instructions below apply to the legacy implementation.
 

@@ -226,6 +226,7 @@ export class ClaimStore {
     this.db.pragma('busy_timeout = 5000');
     this.db.pragma('foreign_keys = ON');
     this.db.exec(SCHEMA);
+    this.hasEvidenceIndex = !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observations'").get();
     this.migrateSchema();
   }
 
@@ -1006,7 +1007,23 @@ export class ClaimStore {
     return (this.db.prepare('SELECT COUNT(*) as count FROM entities').get() as { count: number }).count;
   }
 
+  // Claims written by earlier hosts may not carry the private flag from
+  // their evidence. The shared derived index, when present, supplies it
+  // without rewriting any canonical claim or observation.
+  private readonly hasEvidenceIndex: boolean;
+
+  private restrictedSource(ids: string[]): boolean {
+    if (!this.hasEvidenceIndex || ids.length === 0) return false;
+    // A correction's audit envelope is always private. Its corrected
+    // claim inherits the original sensitivity and supporting evidence.
+    const restricted = this.stmt(
+      "SELECT 1 FROM observations WHERE id = ? AND (sensitive = 1 OR (visibility = 'private' AND type <> 'correction'))"
+    );
+    return ids.some(id => id && restricted.get(id));
+  }
+
   private rowToClaim(row: Record<string, unknown>): Claim {
+    const evidence: string[] = JSON.parse(row['supporting_evidence'] as string);
     const extractedAt = row['extracted_at'] as string;
     const fallbackIngested = knownTime(extractedAt);
     const tIngested = rowToTime(row, 't_ingested', fallbackIngested);
@@ -1042,7 +1059,7 @@ export class ClaimStore {
       t_valid_to: tValidTo,
       source_event_id: row['source_event_id'] as string,
       extraction_event_id: row['extraction_event_id'] as string,
-      supporting_evidence: JSON.parse(row['supporting_evidence'] as string),
+      supporting_evidence: evidence,
       extraction: {
         method: row['extraction_method'] as Claim['extraction']['method'],
         model: row['extraction_model'] as string | null,
@@ -1053,7 +1070,7 @@ export class ClaimStore {
       status: row['status'] as ClaimStatus,
       epistemic: row['epistemic'] as EpistemicLabel,
       confidence: row['confidence'] as number,
-      sensitive: !!(row['sensitive'] as number),
+      sensitive: !!row['sensitive'] || this.restrictedSource([row['source_event_id'] as string, ...evidence]),
       superseded_by: row['superseded_by'] as string | null,
       contested_by: JSON.parse(row['contested_by'] as string),
       // Spec v1.5.4.2 fields. Backfilled on legacy rows during migrateSchema.
