@@ -800,9 +800,11 @@ export class CoffeeBrainAdapter {
   // ── provenance and attribution ────────────────────────────────────────────
 
   /** Resolve an observation's authenticated actor + registered source. */
-  async describeProvenance({ actor, observation_id }) {
+  async describeProvenance({ actor, observation_id, include_sensitive = false }) {
     const verifiedActor = validateActor(actor);
-    const evidence = this.brain.readObservationEvidence({ actor: verifiedActor, observation_id });
+    const evidence = this.brain.readObservationEvidence({
+      actor: verifiedActor, observation_id, include_sensitive: include_sensitive === true,
+    });
     if (!evidence) {
       return { ok: false, status: 404, code: 'evidence_not_found', scope: null };
     }

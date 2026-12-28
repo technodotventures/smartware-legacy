@@ -3,6 +3,7 @@
 // This module lets host runtimes such as Coffee Pod use Smartware as an
 // in-process protocol engine instead of talking to the stdio MCP server.
 
+import { restrictedObservation } from './layer0/types.js';
 import fs from 'fs';
 import path from 'path';
 import { ulid } from 'ulid';
@@ -125,6 +126,8 @@ import { ProtocolError, requireGrant, requireOwner } from './auth/middleware.js'
 import {
   openCompileQueue,
   runCompileBatch,
+  syncCompileQueue,
+  DEFAULT_COMPILE_BATCH_LIMIT,
   type CompileBatchResult,
   type CompileJobStatus,
   type CompileQueue,
@@ -1075,6 +1078,11 @@ export class SmartwareCore {
     };
   }
 
+  /** Snapshot marker for an embedded host's activity cache. Authorize every read separately. */
+  activitySequence(): number {
+    return this.layer0.getLastSequence();
+  }
+
   /**
    * Activity feed over accepted raw observations. Actor-bound: the caller's
    * identity decides the scopes it may see, whether the request names one
@@ -1109,14 +1117,15 @@ export class SmartwareCore {
     const limit = options.limit ?? 50;
     const types = new Set(options.types ?? []);
     const events: SmartwareActivityEvent[] = [];
+    const status = this.layer0.getEffectiveStatusMap();
 
     for (const obs of readAll(this.evidenceDir)) {
-      if (obs.status !== 'accepted') continue;
+      if (obs.status !== 'accepted' || status.get(obs.id) !== 'accepted') continue;
       if (options.scope && obs.scope !== options.scope) continue;
       if (!options.scope && !mayRead(obs.scope)) continue;
       if (types.size > 0 && !types.has(obs.type)) continue;
       if (options.actorId && obs.source.actor.id !== options.actorId) continue;
-      if (obs.policy.sensitive && !includeSensitive) continue;
+      if (restrictedObservation(obs) && !includeSensitive) continue;
       events.push({
         id: obs.id,
         type: obs.type,
@@ -1129,7 +1138,7 @@ export class SmartwareCore {
         content: obs.content.body,
         source_id: obs.source.source_id,
         source_ref: obs.source.source_ref ?? null,
-        sensitive: obs.policy.sensitive,
+        sensitive: restrictedObservation(obs),
       });
     }
 
@@ -1229,7 +1238,8 @@ export class SmartwareCore {
     if (!observation) return null;
     const config = this.getConfig();
     requireGrant(params.actor.id, 'read', observation.scope, config);
-    if (observation.policy.sensitive && !(params.include_sensitive && isOwner(params.actor.id, config))) {
+    if (!isOwner(params.actor.id, config) && this.layer0.getEffectiveStatus(observation.id) !== 'accepted') return null;
+    if (restrictedObservation(observation) && !(params.include_sensitive && isOwner(params.actor.id, config))) {
       return null;
     }
     return {
@@ -1246,7 +1256,7 @@ export class SmartwareCore {
       source_app: observation.source.app,
       source_id: observation.source.source_id,
       source_ref: observation.source.source_ref ?? null,
-      sensitive: observation.policy.sensitive,
+      sensitive: restrictedObservation(observation),
     };
   }
 
@@ -1292,6 +1302,32 @@ export class SmartwareCore {
       fingerprintIndex: this.fingerprintIndex,
     };
     return runCompileBatch(ctx, opts);
+  }
+
+  /** Local host helpers for publishing change notifications without exposing the backing stores. */
+  claimScope(id: string): string | undefined {
+    return this.store.getClaim(id)?.scope;
+  }
+
+  observationScope(id: string): string | undefined {
+    const row = this.layer0.getDB().prepare('SELECT scope FROM observations WHERE id = ?').get(id);
+    return (row as { scope: string } | undefined)?.scope;
+  }
+
+  /** FIFO prefix and outstanding job counts for embedded hosts that serialize scoped compiles. */
+  compileQueueOverview() {
+    if (!this.compileQueue) return null;
+    return this.compileQueue.overview(DEFAULT_COMPILE_BATCH_LIMIT);
+  }
+
+  /** Reconcile receipts from a synchronous compile without resetting an active worker. */
+  reconcileCompileQueue(): number {
+    this.fenceGuard('reconcileCompileQueue');
+    if (!this.compileQueue || this.compileQueue.stats().running) return 0;
+    return syncCompileQueue({
+      evidenceDir: this.evidenceDir, dataDir: this.dataDir, opsDir: this.opsDir,
+      layer0: this.layer0, searchIndex: this.searchIndex,
+    }, this.compileQueue);
   }
 
   /**
@@ -1934,6 +1970,10 @@ async function initialiseDataDir(dataDir: string, ownerId?: string): Promise<Sma
   return config;
 }
 
+export { readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
+export { detectSecrets } from './layer0/secrets.js';
+export { DEFAULT_COMPILE_BATCH_LIMIT } from './compile_queue/index.js';
+export { searchQueryTerms } from './layer3/search.js';
 export * from './config.js';
 export * from './layer0/types.js';
 // Selective re-export of layer1 types to avoid the ClaimTimeState /

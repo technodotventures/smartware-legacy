@@ -26,8 +26,19 @@ Specification v1.6.16 conformance.
 
 ## Release identity
 
-- The package version is **0.8.1**; `package.json` and `src/version.ts` are kept
+- The package version is **0.8.2**; `package.json` and `src/version.ts` are kept
   in sync and are the single source of truth for the version string.
+- 0.8.2 preserves the v0.5.0 protocol. Private observations require the
+  owner's explicit sensitive opt-in across raw and derived reads. A compile
+  request for one scope processes only live evidence in that scope. The
+  derived text index supports Unicode and segmented Han and Kana search.
+  Deterministic extraction retains statement subjects, and concurrent
+  observations allocate distinct writer sequences.
+- Embedding hosts can use the public page, secret-detection and tokenization
+  helpers, resolve claim and observation scopes, cache activity by
+  `activitySequence()`, inspect a queue snapshot
+  with `compileQueueOverview()` and recover pending jobs with
+  `reconcileCompileQueue()` without reaching into implementation files.
 - 0.8.1 carries the v0.5.0 protocol surface, and adds queue **timing** to the
   core's `compileQueueStats()` (`oldest_pending_at`, `last_completed_at`,
   `last_failed_at`, read from the queue's existing `timingStats()`). An

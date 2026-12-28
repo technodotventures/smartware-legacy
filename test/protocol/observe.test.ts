@@ -7,6 +7,8 @@ import os from 'os';
 import { ulid } from 'ulid';
 import { Layer0Index } from '../../src/layer0/index.js';
 import { handleObserve } from '../../src/protocol/observe.js';
+import { readAll } from '../../src/layer0/log.js';
+import { verifyChain } from '../../src/layer0/integrity.js';
 import type { SmartwareConfig } from '../../src/config.js';
 import { saveConfig } from '../../src/config.js';
 import { ProtocolError } from '../../src/auth/middleware.js';
@@ -43,6 +45,25 @@ afterEach(() => {
 });
 
 describe('handleObserve', () => {
+  it('gives every record its own place in the chain when saves with an operation_id overlap', async () => {
+    const saved = await Promise.all(Array.from({ length: 20 }, (_, i) => handleObserve(
+      {
+        actor: { type: 'person', id: 'user:owner', display_name: 'Owner' },
+        type: 'message',
+        content: { format: 'text/plain', body: `Overlapping save ${i}` },
+        scope: 'personal',
+        operation_id: `op_${ulid()}`,
+      },
+      evidenceDir,
+      layer0,
+      { ...config, owner_id: 'user:owner' },
+      undefined,
+      path.join(tmpDir, 'operations'),
+    )));
+    expect(new Set(saved.map(result => result.sequence)).size).toBe(20);
+    expect(verifyChain([...readAll(evidenceDir)]).valid).toBe(true);
+  });
+
   it('owner can observe to personal scope', async () => {
     const result = await handleObserve(
       {

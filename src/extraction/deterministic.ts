@@ -6,7 +6,7 @@
 
 import type { PreExtractedClaim } from '../layer0/types.js';
 
-const COMPILER_VERSION = '0.6.1';
+const COMPILER_VERSION = '0.8.2';
 
 // ── Regex patterns ──────────────────────────────────────────────────────────
 
@@ -91,11 +91,24 @@ export function extractDeterministic(
   // Cap scanned content length: extraction targets short observations, and this
   // bounds worst-case regex work regardless of the length-bounded patterns.
   if (content.length > 100_000) content = content.slice(0, 100_000);
+  // A container is not the subject of an assertion. Keep the host-supplied
+  // subject for application-specific scopes and use statement context for
+  // generic containers (including host-qualified workspace names).
+  const fallback = /^(?:workspace|personal|private|default|inbox|public)$/i.test(subjectName)
+    ? '' : subjectName;
+  const topicAt = (index: number, kind: string): string => {
+    if (fallback) return fallback;
+    const prefix = content.slice(Math.max(0, index - 80), index).split(/[.!?\n]/).at(-1) ?? '';
+    const label = cleanSubjectName(prefix.replace(/[:\s]+$/, '').replace(/\s+(?:is|at|was|costs)$/i, ''));
+    if (!label || label.length > 50 || !/^[\p{L}][\p{L}\p{N} '’_-]*$/u.test(label) || isStopWord(label)) return kind;
+    return label;
+  };
   const claims: PreExtractedClaim[] = [];
   const entities: Array<{ name: string; type: string }> = [];
   const seen = new Set<string>(); // dedup key: predicate|objectValue
 
   function addClaim(claim: PreExtractedClaim): void {
+    if (!claim.subject_name) return;
     const val = typeof claim.object.value === 'string' ? claim.object.value : JSON.stringify(claim.object.value);
     const key = `${claim.subject_name}|${claim.predicate}|${val}`;
     if (seen.has(key)) return;
@@ -137,7 +150,7 @@ export function extractDeterministic(
     for (const match of content.matchAll(pattern)) {
       addClaim({
         ...base,
-        subject_name: subjectName,
+        subject_name: topicAt(match.index!, 'Deadline'),
         predicate: 'deadline_is',
         object: { type: 'date', value: match[1]! },
         epistemic: 'observed',
@@ -151,7 +164,7 @@ export function extractDeterministic(
   for (const url of urls.slice(0, 5)) {
     addClaim({
       ...base,
-      subject_name: subjectName,
+      subject_name: topicAt(url.index!, 'Link'),
       predicate: 'related_to',
       object: { type: 'text', value: url[0] },
       epistemic: 'observed',
@@ -170,7 +183,7 @@ export function extractDeterministic(
 
     addClaim({
       ...base,
-      subject_name: subjectName,
+      subject_name: topicAt(idx, 'Version'),
       predicate: 'version_is',
       object: { type: 'text', value: v },
       epistemic: 'observed',
@@ -178,10 +191,34 @@ export function extractDeterministic(
     });
   }
 
+  // Resolve pronouns only within a single explicit budget statement.
+  // A dollar amount with thousands separators otherwise leaves a spurious
+  // subject like "000 and it" for the generic status recognizer.
+  const budgets = new Map<number, string>();
+  const budgetStatus = new Set<number>();
+  for (const match of content.matchAll(/\b(?:budget for ([\p{L}\p{N}][\p{L}\p{N} '&_-]{0,49}?)|([\p{L}\p{N}][\p{L}\p{N} '&_-]{0,49}?) budget)(?: is| was|:)\s*(\$\d+(?:,\d{3})*(?:\.\d{2})?[KMBT]?)(?:\s+and (?:it )?(?:is |was )?(approved|pending|rejected|cancelled)\b)?/giu)) {
+    const project = cleanSubjectName((match[1] ?? match[2])!);
+    if (!project || isStopWord(project)) continue;
+    const subject = project + ' budget';
+    budgets.set(match.index! + match[0].indexOf('$'), subject);
+    if (!match[4]) continue;
+    budgetStatus.add(match.index! + match[0].length);
+    addClaim({
+      ...base,
+      subject_name: subject,
+      subject_type: 'concept',
+      predicate: 'status_is',
+      object: { type: 'enum', value: match[4].toLowerCase() },
+      epistemic: 'observed',
+      confidence: 0.85,
+    });
+  }
+
   // ── Status patterns ───────────────────────────────────────────────────
   for (const pattern of STATUS_PATTERNS) {
     for (const match of content.matchAll(pattern)) {
-      const subject = cleanSubjectName(match[1]!);
+      if (budgetStatus.has(match.index! + match[0].length)) continue;
+      const subject = cleanSubjectName(match[1]!.split(/[.\n]/).at(-1)!);
       const status = match[2]!.toLowerCase().replace(/[\s-]+/g, '_');
       if (subject.length < 2 || subject.length > 50) continue;
       if (isStopWord(subject)) continue;
@@ -207,9 +244,12 @@ export function extractDeterministic(
       const decision = match[1]!.trim();
       if (decision.length < 8 || decision.length > 150) continue;
 
+      const project = /\bfor\s+([A-Z][\w-]*(?:\s+[A-Z][\w-]*){0,4})$/.exec(decision)?.[1];
+      const actor = /(?:^|[.!?\n])\s*((?:[A-Z][\w-]*\s*){1,4})\s*$/.exec(content.slice(Math.max(0, match.index! - 80), match.index))?.[1]?.trim();
+      const subject = project ?? (actor && !/^(?:I|We)$/i.test(actor) ? actor : fallback || 'Decision');
       addClaim({
         ...base,
-        subject_name: subjectName,
+        subject_name: subject,
         predicate: 'decided_on',
         object: { type: 'text', value: decision },
         epistemic: 'asserted',
@@ -244,7 +284,7 @@ export function extractDeterministic(
   for (const match of content.matchAll(MONEY_PATTERNS[0]!)) {
     addClaim({
       ...base,
-      subject_name: subjectName,
+      subject_name: budgets.get(match.index!) ?? topicAt(match.index!, 'Amount'),
       predicate: 'value_is',
       object: { type: 'text', value: `$${match[1]}` },
       epistemic: 'observed',
@@ -254,7 +294,7 @@ export function extractDeterministic(
   for (const match of content.matchAll(MONEY_PATTERNS[1]!)) {
     addClaim({
       ...base,
-      subject_name: subjectName,
+      subject_name: topicAt(match.index!, 'Fee'),
       predicate: 'value_is',
       object: { type: 'text', value: `${match[1]}% ${match[2]}` },
       epistemic: 'observed',
@@ -266,7 +306,7 @@ export function extractDeterministic(
   for (const url of urls.slice(0, 5)) {
     relation_proposals.push({
       kind: 'references',
-      source_content: subjectName,
+      source_content: topicAt(url.index!, 'Link'),
       target_content: url[0],
       rule_id: 'url_mention',
       observation_ids: [],

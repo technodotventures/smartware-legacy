@@ -155,6 +155,18 @@ export class CompileQueue {
     return result;
   }
 
+  overview(limit: number) {
+    return this.db.transaction(() => {
+      const counts = this.db.prepare(
+        "SELECT scope, status, COUNT(*) AS count FROM compile_jobs WHERE status != 'done' GROUP BY scope, status",
+      ).all() as Array<{ scope: string; status: CompileJobStatus; count: number }>;
+      const pending = this.db.prepare(
+        "SELECT scope FROM compile_jobs WHERE status = 'pending' ORDER BY updated_at, observation_id LIMIT ?",
+      ).all(limit) as Array<{ scope: string }>;
+      return { counts, pending_scopes: pending.map(job => job.scope) };
+    })();
+  }
+
   countPending(): number {
     return (this.db.prepare("SELECT COUNT(*) as c FROM compile_jobs WHERE status = 'pending'")
       .get() as { c: number }).c;

@@ -13,6 +13,9 @@ this file as it works.
 tech: L0 append-only observation log and the storage durability around it (integrity chain, idempotency, fencing)
 files: [src/layer0/**, src/storage/**, docs/atomicity.md]
 links: [claims]
+- [x] Preserve the evidence chain across overlapping saves with operation IDs {#concurrent-observe}
+  by: codex
+  from: agent
 - [x] Append-only observation log with a SHA-256 integrity chain {#evidence-log}
   tech: src/layer0/log.ts + integrity.ts
 - [x] Observation intake is idempotent and strips secrets {#evidence-intake}
@@ -27,6 +30,9 @@ links: [claims]
 tech: L1 claim store: entities, corroboration, conflicts, fingerprints, replay, tombstones
 files: [src/layer1/**]
 needs: [evidence]
+- [x] Retain the subject of budgets and decisions {#claims-subject}
+  by: codex
+  from: agent
 - [x] Claims record author, method, epistemic status and revision history {#claims-record}
   tech: src/layer1/store.ts + types.ts
 - [x] Conflicts and corroboration resolve on the record {#claims-conflicts}
@@ -41,6 +47,9 @@ needs: [evidence]
 tech: L3 retrieval: policy-first filtering, hybrid search with reciprocal-rank fusion, freshness-bound semantic partitions
 files: [src/layer3/**, benchmarks/**, src/evaluation/**]
 needs: [claims]
+- [x] Find notes and facts written in other scripts {#recall-unicode}
+  by: codex
+  from: agent
 - [x] Policy gates retrieval before text can reach an embedding provider {#recall-policy-first}
   tech: src/layer3/search.ts + docs/retrieval.md
 - [x] Fuse semantic and lexical ranks instead of mixing raw scores {#recall-rrf}
@@ -73,6 +82,9 @@ needs: [claims]
 tech: auth and scopes: grants, capabilities, trust, proximity, sensitivity; legal hold and retention
 files: [src/auth/**, src/scopes/**, src/protocol/grant.ts, src/protocol/forget.ts, src/protocol/forget_scope.ts]
 links: [claims, recall]
+- [x] Limit private observations and derived facts to authorized readers {#private-reads}
+  by: codex
+  from: agent
 - [x] Explicit actor, scope and capability grants {#governance-grants}
   tech: src/auth/grants.ts + middleware.ts
 - [x] Legal hold composes and releases explicitly {#governance-hold}
@@ -100,6 +112,9 @@ links: [governance]
 tech: evidence-gated activation, conformance, and the substrate journal/status loop
 files: [benchmarks/**, scripts/substrate-*.mjs, docs/conformance-status.md, docs/journal/**, docs/substrate.json]
 links: [claims, recall, governance]
+- [~] Verify and publish maintenance release 0.8.2 {#release-082}
+  by: codex
+  from: agent
 - [x] Activation fails closed until held-out evidence passes every gate {#substrate-gates}
   tech: docs/conformance-status.md + benchmarks/
 - [x] STATUS.md is a generated projection, never edited by hand {#substrate-status}
@@ -111,4 +126,5 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-28: Keep the maintenance release compatible with existing 0.8 data. Changes to search, extraction and read filters must preserve existing wire and storage formats.
 - 2026-09-17: First PLAN.md backfill (Optimus, for the agenttrail board). Every ticked task cites the file or ADR that proves it; where code and prose disagreed, the code won. Six lanes were in flight when this map was drawn and carry their owning lane in a by: line: retention op ids (smarty), L1 replay ids (tech-head), frontmatter write residuals (neo), storage fencing residuals (neo), ops enum symmetry (neo), host lane identity (later merged into the ADR refile below). The ADR renames staged in this tree (0005→0019, 0008→0020, 0010→0021, 0011→0022, 0013→0023) are unlanded; the refile task tracks them. Left unchecked where evidence was not at hand; the fleet should extend the component notes as those lanes land.

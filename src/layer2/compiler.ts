@@ -1,5 +1,6 @@
 // Layer 2 — Full 6-stage compilation pipeline
 
+import { resolveEntityPage } from '../layer2/entity-page.js';
 import fs from 'fs';
 import path from 'path';
 import { ulid } from 'ulid';
@@ -29,8 +30,6 @@ import {
 } from './envelope.js';
 import {
   categoryDirForEntity,
-  entityPagePath,
-  entitySlug,
   pageCategoryForDir,
   pageIdForSlug,
 } from './paths.js';
@@ -184,8 +183,7 @@ export async function compile(
   let llmSynthesisSkippedSensitive = 0;
 
   for (const entity of entities) {
-    const claims = store.getActiveClaims(entity.scope)
-      .filter(c => c.subject_id === entity.id && c.status === 'active');
+    const claims = store.getClaimsBySubject(entity.id, 'active').filter(c => c.scope === entity.scope);
     if (claims.length === 0) continue;
 
     const sensitive = claims.some(c => c.sensitive);
@@ -230,10 +228,10 @@ export async function compile(
 
     const categoryDir = categoryDirForEntity(entity);
     const category = pageCategoryForDir(categoryDir) ?? 'concept';
-    const slug = entitySlug(entity.canonical_name);
     const claimIds = claims.map(c => c.id);
     const sourceObservationIds = [...new Set(claims.flatMap(c => c.supporting_evidence))];
-    const pagePath = entityPagePath(wikiDir, entity);
+    const pagePath = resolveEntityPage(wikiDir, entity);
+    const slug = path.basename(pagePath, '.md');
 
     // Voice protection: on user-authored pages the Current Understanding prose, the cited
     // `sources`, the creation date, user tags/aliases and the notice slot survive a recompile;

@@ -1,5 +1,6 @@
 // Layer 1 — Event Replay: materialise claim store from Layer 0
 
+import { restrictedObservation } from '../layer0/types.js';
 import { createHash } from 'node:crypto';
 
 import type { Observation } from '../layer0/types.js';
@@ -183,7 +184,7 @@ function handleClaimExtracted(obs: Observation, store: ClaimStore, config?: Smar
         status: 'active',
         epistemic: (raw['epistemic'] as Claim['epistemic']) ?? 'inferred',
         confidence: 0,
-        sensitive: !!raw['sensitive'] || obs.policy.sensitive,
+        sensitive: !!raw['sensitive'] || restrictedObservation(obs),
         superseded_by: null,
         contested_by: [],
       };

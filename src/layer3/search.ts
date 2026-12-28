@@ -1,5 +1,6 @@
 // Layer 3 — SQLite FTS5 full-text search
 
+import { restrictedObservation } from '../layer0/types.js';
 import Database from 'better-sqlite3';
 import type { CompiledPage, FreshnessCounts } from '../layer2/types.js';
 import { stripEnvelopeBlock } from '../layer2/envelope.js';
@@ -66,6 +67,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS observation_search_index USING fts5(
   status UNINDEXED,
   freshness UNINDEXED,
   content,
+  match_terms,
   tokenize='porter'
 );
 `;
@@ -169,7 +171,7 @@ export function observationToIndexRow(
     source_app: obs.source.app,
     source_id: obs.source.source_id ?? null,
     source_ref: obs.source.source_ref ?? null,
-    sensitive: obs.policy.sensitive,
+    sensitive: restrictedObservation(obs),
     status: opts.status ?? obs.status,
     freshness: opts.freshness ?? 'unverified',
     content: body,
@@ -215,7 +217,7 @@ export class SearchIndex {
     // the metadata columns / meta table, or without `source_ref`) is dropped
     // and recreated. Data loss is impossible — syncObservationsFromEvidence
     // rebuilds at open.
-    if (obsFtsSql && !obsFtsSql.sql.includes('source_ref UNINDEXED')) {
+    if (obsFtsSql && !obsFtsSql.sql.includes('match_terms,')) {
       this.db.exec('DROP TABLE IF EXISTS observation_search_index');
       this.db.exec('DROP TABLE IF EXISTS observation_meta');
       this.db.exec('DROP TABLE IF EXISTS observation_freshness');
@@ -244,7 +246,7 @@ export class SearchIndex {
     this.db.prepare(`
       INSERT INTO search_index (entity_id, entity_name, scope, content)
       VALUES (?, ?, ?, ?)
-    `).run(entity_id, entity, scope, body);
+    `).run(entity_id, entity, scope, searchable(body));
   }
 
   /** Remove an entity from the index */
@@ -477,8 +479,8 @@ export class SearchIndex {
       ??= this.db.prepare(`
       INSERT INTO observation_search_index
         (obs_id, scope, type, actor_id, observed_at, captured_at,
-         source_app, source_id, source_ref, sensitive, status, freshness, content)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         source_app, source_id, source_ref, sensitive, status, freshness, content, match_terms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const inserted = insert.run(
       obs.obs_id,
@@ -494,6 +496,7 @@ export class SearchIndex {
       obs.status,
       obs.freshness,
       obs.content,
+      supplementalTerms(obs.content),
     );
     const upsertMeta = this.stmtUpsertObservationMeta
       ??= this.db.prepare(`
@@ -637,7 +640,7 @@ export class SearchIndex {
     this.db.prepare(`
       INSERT INTO search_index (entity_id, entity_name, scope, content)
       VALUES (?, ?, ?, ?)
-    `).run(entity.id, entity.canonical_name, entity.scope, content);
+    `).run(entity.id, entity.canonical_name, entity.scope, searchable(content));
   }
 
   indexClaim(claimId: string, subjectName: string, scope: string, content: string): void {
@@ -645,7 +648,7 @@ export class SearchIndex {
     this.db.prepare(`
       INSERT INTO search_index (entity_id, entity_name, scope, content)
       VALUES (?, ?, ?, ?)
-    `).run(claimId, subjectName, scope, content);
+    `).run(claimId, subjectName, scope, searchable(content));
   }
 
   /**
@@ -668,7 +671,7 @@ export class SearchIndex {
       claim.subject_name,
       claim.scope,
       claim.predicate,
-      `${claim.subject_name}\n${claim.predicate}: ${content}`,
+      searchable(`${claim.subject_name}\n${claim.predicate}: ${content}`),
     );
   }
 
@@ -698,7 +701,7 @@ export class SearchIndex {
           claim.subject_name,
           claim.scope,
           claim.predicate,
-          `${claim.subject_name}\n${claim.predicate}: ${content}`,
+          searchable(`${claim.subject_name}\n${claim.predicate}: ${content}`),
         );
       }
     })();
@@ -731,7 +734,7 @@ export class SearchIndex {
           claim.subject_name,
           claim.scope,
           claim.predicate,
-          `${claim.subject_name}\n${claim.predicate}: ${content}`,
+          searchable(`${claim.subject_name}\n${claim.predicate}: ${content}`),
         );
       }
     });
@@ -852,6 +855,47 @@ export function syncObservationsFromEvidence(
   return indexed;
 }
 
+// unicode61 (the porter tokenizer's base) treats whole Han/Kana sentences
+// as a single word. Keep literal text for display and add overlapping terms
+// to the derived index. A longer query is one ordered phrase of trigrams:
+// matching its fragments in unrelated sentences must not count as a hit.
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/u;
+const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+/gu;
+
+function splitScripts(text: string): string {
+  return text.replace(CJK_RUN, ' $& ');
+}
+
+function grams(chars: string[], size: number): string {
+  const result: string[] = [];
+  for (let i = 0; i + size <= chars.length; i++) {
+    result.push(chars.slice(i, i + size).join(''));
+  }
+  return result.join(' ');
+}
+
+function supplementalTerms(text: string): string {
+  if (!CJK.test(text)) return '';
+  const parts = [splitScripts(text)];
+  for (const [run] of text.matchAll(CJK_RUN)) {
+    const chars = Array.from(run);
+    for (let size = 1; size <= Math.min(chars.length, 3); size++) {
+      parts.push(grams(chars, size));
+    }
+  }
+  return parts.join(' ');
+}
+
+function searchable(text: string): string {
+  const extra = supplementalTerms(text);
+  return extra ? text + '\n' + extra : text;
+}
+
+function quotedTerm(term: string): string {
+  const chars = CJK.test(term) ? Array.from(term) : null;
+  return '"' + (chars && chars.length > 3 ? grams(chars, 3) : term) + '"';
+}
+
 /**
  * Tokenise a free-text raw-observation query. FTS5 implicit-AND is used for
  * the raw window: every content word must appear (matches the old substring
@@ -860,14 +904,11 @@ export function syncObservationsFromEvidence(
  * words the way FTS5's implicit AND would.
  */
 export function searchObservationQueryTerms(query: string): string[] {
-  const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  if (words.length === 0) return [];
-  const meaningful = words.filter(w => !QUERY_STOPWORDS.has(w));
-  return meaningful.length > 0 ? meaningful : words;
+  return searchQueryTerms(query);
 }
 
 function sanitiseObservationFTS(terms: string[]): string {
-  return terms.map(t => `"${t}"`).join(' AND ');
+  return terms.map(quotedTerm).join(' AND ');
 }
 
 /** Build a snippet for an observation hit, centred on the first query term. */
@@ -908,7 +949,7 @@ const QUERY_STOPWORDS = new Set([
  * by relevance. Falls back to all words if every word is a stopword.
  */
 export function searchQueryTerms(query: string): string[] {
-  const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const words = splitScripts(query.normalize('NFC').toLowerCase()).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
   if (words.length === 0) return [];
   const meaningful = words.filter(w => !QUERY_STOPWORDS.has(w));
   return meaningful.length > 0 ? meaningful : words;
@@ -917,5 +958,5 @@ export function searchQueryTerms(query: string): string[] {
 function sanitiseFTSQuery(query: string): string {
   const tokens = searchQueryTerms(query);
   if (tokens.length === 0) return '""';
-  return tokens.map(t => `"${t}"`).join(' OR ');
+  return tokens.map(quotedTerm).join(' OR ');
 }

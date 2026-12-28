@@ -19,6 +19,7 @@
 // already written are deduplicated, and the receipt is re-emitted).
 
 import { readAll } from '../layer0/log.js';
+import { isContextOnlyObservation } from '../layer2/compiler.js';
 import type { Layer0Index } from '../layer0/index.js';
 import type { Observation } from '../layer0/types.js';
 import type { ClaimStore } from '../layer1/store.js';
@@ -130,6 +131,7 @@ export async function runCompileBatch(
   const pendingRecords: ActiveClaimVersion[] = [];
   const pendingOpEntries: OpLogEntry[] = [];
   const produce = opts.produce ?? produceObservationClaims;
+  const contexts = new Map<string, Set<string>>();
 
   let processedCount = 0;
   let newClaims = 0;
@@ -154,6 +156,18 @@ export async function runCompileBatch(
     }
 
     try {
+      if (obs.provenance.informed_by?.length) {
+        let active = contexts.get(obs.scope);
+        if (!active) {
+          active = new Set(ctx.store.getActiveClaims(obs.scope).filter(c => c.status === 'active').map(c => c.id));
+          contexts.set(obs.scope, active);
+        }
+        if (isContextOnlyObservation(obs, active)) {
+          pendingOpEntries.push(reflectReceipt(obs, actorId, 'ignored_context_only', { candidates_found: 0, claim_versions_written: 0 }));
+          processedCount++;
+          continue;
+        }
+      }
       const bodyText = observationBodyText(obs);
       if (!bodyText || bodyText.length < 10) {
         // Observed but not extractable — resolution is terminal, not a failure.

@@ -5,6 +5,7 @@
 // by it, rather than by scanning the frontmatter of a compiled page (ADR-0013 → D2).
 
 import path from 'path';
+import { createHash } from 'node:crypto';
 import type { Entity } from '../layer1/types.js';
 import type { PageCategory, PageCategoryDir } from './types.js';
 
@@ -20,10 +21,14 @@ export const PAGE_CATEGORY_DIRS: readonly PageCategoryDir[] = [
 
 /** Lowercase-hyphenated slug for a page: `page_<slug>`. */
 export function entitySlug(canonicalName: string): string {
-  return canonicalName
+  const slug = canonicalName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+  // Preserve existing page IDs. Entirely non-ASCII names previously shared
+  // the invalid empty slug and could replace each other's compiled pages.
+  return slug || 'u-' + createHash('sha256')
+    .update(canonicalName.normalize('NFC').toLowerCase()).digest('hex').slice(0, 24);
 }
 
 export function pageIdForSlug(slug: string): string {
