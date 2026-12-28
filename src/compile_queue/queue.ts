@@ -114,6 +114,17 @@ export class CompileQueue {
     })();
   }
 
+  /** Claim exactly one terminal failure. A concurrent retry or an obsolete
+   * request cannot consume the next unrelated job in the pending queue. */
+  claimFailure(observationId: string, scope: string, now = new Date().toISOString()): CompileJob[] {
+    return this.db.prepare(`
+      UPDATE compile_jobs SET status = 'running', attempts = attempts + 1,
+        attempt_started_at = ?, completed_at = NULL, last_error = NULL, updated_at = ?
+      WHERE observation_id = ? AND scope = ? AND status = 'failed'
+      RETURNING *
+    `).all(now, now, observationId, scope) as CompileJob[];
+  }
+
   /** Mark a job done (compile resolved; freshness → EXTRACTED). */
   complete(observationId: string, completedAt = new Date().toISOString()): void {
     this.db.prepare(`

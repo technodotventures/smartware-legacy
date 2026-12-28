@@ -277,3 +277,57 @@ it('reports FIFO boundaries to hosts and reconciles completed observations', asy
   await core.drainCompileQueue();
   expect(core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'] }).claims).toHaveLength(1);
 });
+
+describe('owner retry of one failed extraction', () => {
+  const fault = { useLLM: false, produce: async () => { throw new Error('fixture extraction failed'); } };
+  const observe = (core: SmartwareCore, label: string, sensitive = false) => core.observe({
+    actor: OWNER, type: 'message', scope: 'personal', sensitive,
+    content: { format: 'text/plain', body: 'Decision: Keep all ' + label + ' schedules in the Atlas calendar.' },
+  });
+
+  it('recovers only the exact failed observation, once, including after a rebuild', async () => {
+    const core = await openCore();
+    const first = await observe(core, 'transport');
+    const second = await observe(core, 'delivery');
+    expect((await core.drainCompileQueue(fault))?.failed).toBe(2);
+    const fresh = await observe(core, 'meeting');
+    const review = { actor: OWNER, observation_id: first.id, scope: 'personal' };
+    await expect(core.retryFailedObservation({ ...review, actor: { ...OWNER, id: 'agent:other', type: 'agent' } }))
+      .rejects.toMatchObject({ code: 'owner_required' });
+    await expect(core.retryFailedObservation({ ...review, actor: { ...OWNER, type: 'agent' } }))
+      .rejects.toMatchObject({ code: 'owner_required' });
+    for (const request of [
+      { ...review, scope: 'workspace' }, { ...review, observation_id: 'missing' }, { ...review, observation_id: fresh.id },
+    ]) expect(await core.retryFailedObservation(request)).toBeNull();
+    expect(core.getObservationFreshness(first.id)).toBe('FAILED');
+    const outcomes = await Promise.all([core.retryFailedObservation(review), core.retryFailedObservation(review)]);
+    expect(outcomes).toEqual([expect.objectContaining({ claimed: 1, processed: 1, failed: 0 }), null]);
+    expect(await core.retryFailedObservation(review)).toBeNull();
+    expect(core.getObservationFreshness(first.id)).toBe('EXTRACTED');
+    expect(core.getObservationFreshness(second.id)).toBe('FAILED');
+    expect(core.getObservationFreshness(fresh.id)).toBe('unverified');
+    const dataDir = core.getConfig().data_dir;
+    core.close();
+    opened.pop();
+    fs.rmSync(defaultCompileQueuePath(dataDir), { force: true });
+    const reopened = await SmartwareCore.open({ dataDir, ownerId: OWNER.id });
+    opened.push(reopened);
+    expect(reopened.getObservationFreshness(first.id)).toBe('EXTRACTED');
+    expect(reopened.getObservationFreshness(second.id)).toBe('FAILED');
+    expect(reopened.compileQueueStats()?.statuses).toMatchObject({ failed: 1, pending: 1, done: 1 });
+  });
+
+  it('never retries forgotten or private evidence or treats a freshness label alone as a job', async () => {
+    const core = await openCore();
+    const first = await observe(core, 'weekday');
+    const privateNote = await observe(core, 'weekend', true);
+    expect((await core.drainCompileQueue(fault))?.failed).toBe(2);
+    const fresh = await observe(core, 'travel');
+    core.markObservationFreshness(fresh.id, 'FAILED');
+    await core.forget({ actor: OWNER, target: { type: 'observation', id: first.id }, mode: 'tombstone', reason: 'Withdrawn' });
+    for (const item of [first, privateNote, fresh]) {
+      expect(await core.retryFailedObservation({ actor: OWNER, scope: 'personal', observation_id: item.id })).toBeNull();
+    }
+    expect(core.compileQueueStats()?.statuses.running).toBe(0);
+  });
+});

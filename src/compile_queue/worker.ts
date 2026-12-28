@@ -111,14 +111,16 @@ function errorLabel(error: unknown): string {
 export async function runCompileBatch(
   ctx: CompileWorkerContext,
   opts: { limit?: number; useLLM?: boolean; produce?: typeof produceObservationClaims } = {},
+  retry?: { observationId: string; scope: string },
 ): Promise<CompileBatchResult> {
   const limit = opts.limit ?? DEFAULT_COMPILE_BATCH_LIMIT;
-  const jobs = ctx.queue.claimBatch(limit);
+  const jobs = retry ? ctx.queue.claimFailure(retry.observationId, retry.scope) : ctx.queue.claimBatch(limit);
   if (jobs.length === 0) {
     return { claimed: 0, processed: 0, new_claims: 0, claim_versions_written: 0, extracted: 0, failed: 0, failed_observation_ids: [] };
   }
 
   const jobIds = new Set(jobs.map(job => job.observation_id));
+  if (retry) ctx.searchIndex.updateObservationFreshness(retry.observationId, 'unverified');
   const obsById = new Map<string, Observation>();
   for (const obs of readAll(ctx.evidenceDir)) {
     if (jobIds.has(obs.id)) obsById.set(obs.id, obs);
@@ -185,6 +187,11 @@ export async function runCompileBatch(
         commitTs: new Date().toISOString(),
         fingerprintIndex: ctx.fingerprintIndex,
       });
+      // The owner can retire this evidence while extraction yields.
+      if (ctx.layer0.getEffectiveStatus(obs.id) !== 'accepted') {
+        ctx.queue.complete(job.observation_id);
+        continue;
+      }
       for (const { record, isNew } of production.records) {
         pendingRecords.push(record);
         pendingOpEntries.push(buildReflectClaimOpEntry(record));
@@ -253,7 +260,7 @@ export async function runCompileBatch(
     if (failedObservationIds.includes(jobSucceeded.observation_id)) continue;
     if (!obsById.has(jobSucceeded.observation_id)) continue;
     const obs = obsById.get(jobSucceeded.observation_id)!;
-    if (obs.status !== 'accepted') continue;
+    if (obs.status !== 'accepted' || ctx.layer0.getEffectiveStatus(obs.id) !== 'accepted') continue;
     ctx.queue.complete(jobSucceeded.observation_id);
     succeededJobIds.push(jobSucceeded.observation_id);
   }
