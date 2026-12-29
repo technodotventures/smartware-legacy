@@ -112,6 +112,10 @@ needs: [claims]
 tech: auth and scopes: grants, capabilities, trust, proximity, sensitivity; legal hold and retention
 files: [src/auth/**, src/scopes/**, src/protocol/grant.ts, src/protocol/forget.ts, src/protocol/forget_scope.ts]
 links: [claims, recall]
+- [x] Change a grant in place, with an audit record and a current registry file {#governance-grant-update}
+  tech: src/protocol/update-grant.ts + src/auth/grants.ts
+  by: claude
+  from: agent
 - [x] Limit private observations and derived facts to authorized readers {#private-reads}
   by: codex
   from: agent

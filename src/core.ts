@@ -108,6 +108,7 @@ import {
 } from './protocol/quarantine_review.js';
 import { handleGrant, type GrantParams, type GrantResult } from './protocol/grant.js';
 import { handleRevoke, type RevokeParams, type RevokeResult } from './protocol/revoke.js';
+import { handleUpdateGrant, type UpdateGrantParams, type UpdateGrantResult } from './protocol/update-grant.js';
 import {
   handleSessionStart, handleSessionDescribe, handleSessionEnd,
   requireSessionCapability, resolveActorFromSession,
@@ -717,7 +718,7 @@ export class SmartwareCore {
       writeRegistryMarkdown(this.dataDir, config);
       return stored;
     }
-    const grant = createGrant(this.dataDir, {
+    return createGrant(this.dataDir, {
       actor_type: actorType,
       actor_id: actorId,
       capabilities: {
@@ -731,9 +732,6 @@ export class SmartwareCore {
       trusted: true,
       quarantine: false,
     });
-    // PR-5 (A4): keep the markdown projection in sync on every grant mutation.
-    writeRegistryMarkdown(this.dataDir, this.getConfig());
-    return grant;
   }
 
   async observe(params: ObserveParams): Promise<ObserveResult> {
@@ -1872,6 +1870,18 @@ export class SmartwareCore {
   async revoke(params: RevokeParams): Promise<RevokeResult> {
     this.fenceGuard('revoke');
     return handleRevoke(
+      params,
+      this.evidenceDir,
+      this.layer0,
+      this.getConfig(),
+      this.dataDir,
+    );
+  }
+
+  /** Change what a grant allows, or withdraw and restore it, under the same grant id. Owner only. */
+  async updateGrant(params: UpdateGrantParams): Promise<UpdateGrantResult> {
+    this.fenceGuard('updateGrant');
+    return handleUpdateGrant(
       params,
       this.evidenceDir,
       this.layer0,
