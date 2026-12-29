@@ -59,8 +59,8 @@ import { writeManifest, countWikiPages } from './layer2/manifest.js';
 import { ensureGitRepo } from './layer2/git.js';
 import { replayCatchUp } from './layer1/replay.js';
 import { iterAllClaimVersions, type ClaimVersionRecord } from './layer1/jsonl.js';
-import { readAll } from './layer0/log.js';
-import type { Actor, Observation } from './layer0/types.js';
+import { readAll, readOne } from './layer0/log.js';
+import type { Actor, EffectiveStatus, Observation } from './layer0/types.js';
 import type { ClaimRelation, EpistemicTag } from './layer1/types.js';
 import { epistemicToTag } from './layer1/types.js';
 import { runDefaultDream, type DreamResult } from './dream/phases.js';
@@ -287,6 +287,8 @@ export interface SmartwareObservationSearchResult {
   /** With `match: 'any'`, the `searchQueryWords` of the query that this note contains. */
   matched_terms?: string[];
 }
+
+export type SmartwareEvidenceRecord = Observation & { effective_status: EffectiveStatus };
 
 export interface SmartwareObservationEvidence extends SmartwareActivityEvent {
   status: string;
@@ -1232,12 +1234,40 @@ export class SmartwareCore {
     return this.searchIndex.getObservationFreshness(obsId);
   }
 
+  /**
+   * The evidence log for a host that builds its own views, in log order: notes in every state, and
+   * the tombstones, redactions and corrections that change them. `effective_status` has them applied.
+   * Private and sensitive records are included, so only the owner may read it. Erased records never
+   * are. `after_sequence` returns only later records; pass an earlier `activitySequence()`.
+   */
+  readEvidenceLog(params: {
+    actor: Actor;
+    scopes?: string[];
+    after_sequence?: number;
+  }): SmartwareEvidenceRecord[] {
+    requireOwner(params.actor.id, this.getConfig());
+    const after = params.after_sequence ?? -1;
+    const firstDate = this.layer0.firstDateAfter(after);
+    if (firstDate === null) return [];
+    const scopes = params.scopes && new Set(params.scopes);
+    const statuses = this.layer0.getEffectiveStatusMap();
+    const records: SmartwareEvidenceRecord[] = [];
+    for (const observation of readAll(this.evidenceDir, firstDate)) {
+      const effective_status = statuses.get(observation.id);
+      if (!effective_status || effective_status === 'erased') continue;
+      if (observation.integrity.sequence <= after || (scopes && !scopes.has(observation.scope))) continue;
+      records.push({ ...observation, effective_status });
+    }
+    return records;
+  }
+
   readObservationEvidence(params: {
     actor: Actor;
     observation_id: string;
     include_sensitive?: boolean;
   }): SmartwareObservationEvidence | null {
-    const observation = [...readAll(this.evidenceDir)].find(item => item.id === params.observation_id);
+    const id = params.observation_id;
+    const observation = readOne(this.evidenceDir, id, this.layer0.capturedDate(id));
     if (!observation) return null;
     const config = this.getConfig();
     requireGrant(params.actor.id, 'read', observation.scope, config);
@@ -2002,7 +2032,7 @@ async function initialiseDataDir(dataDir: string, ownerId?: string): Promise<Sma
   return config;
 }
 
-export { readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
+export { pageCitedClaimIds, readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
 export { detectSecrets } from './layer0/secrets.js';
 export { DEFAULT_COMPILE_BATCH_LIMIT } from './compile_queue/index.js';
 export { searchQueryTerms, searchQueryWords } from './layer3/search.js';

@@ -22,6 +22,10 @@ links: [claims]
 - [x] Preserve the evidence chain across overlapping saves with operation IDs {#concurrent-observe}
   by: codex
   from: agent
+- [x] Read one saved note without parsing the whole log, and the whole log in one call {#evidence-reads}
+  tech: src/layer0/log.ts (readOne) + SmartwareCore.readEvidenceLog
+  by: claude
+  from: agent
 - [x] Replace files safely while a Windows scanner holds them {#evidence-windows-rename}
   tech: src/storage/private-fs.ts (renameWithRetry)
   by: claude

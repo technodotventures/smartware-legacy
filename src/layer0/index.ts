@@ -304,6 +304,22 @@ export class Layer0Index {
     `).all(scope) as Array<{ id: string; type: string; captured_at: string; observed_at: string }>;
   }
 
+  /** The day an observation was captured, which is normally the day of its file in the log. */
+  capturedDate(id: string): string | undefined {
+    const row = this.stmt('SELECT substr(captured_at, 1, 10) as date FROM observations WHERE id = ?').get(id);
+    return (row as { date: string } | undefined)?.date;
+  }
+
+  /** The earliest day whose file can hold a record written after `sequence`, or null when there is none. */
+  firstDateAfter(sequence: number): string | null {
+    // Records are filed by the day they are written, restored ones by the day they were observed.
+    const row = this.stmt(`
+      SELECT MIN(MIN(substr(captured_at, 1, 10), substr(observed_at, 1, 10))) as date
+      FROM observations WHERE sequence > ?
+    `).get(sequence);
+    return (row as { date: string | null }).date;
+  }
+
   totalCount(): number {
     return (this.db.prepare('SELECT COUNT(*) as count FROM observations').get() as { count: number }).count;
   }
