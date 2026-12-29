@@ -5,7 +5,7 @@ import type { PreExtractedClaim } from '../layer0/types.js';
 import type { Entity } from '../layer1/types.js';
 import type { SmartwareConfig } from '../config.js';
 
-const COMPILER_VERSION = '0.6.1';
+const COMPILER_VERSION = '0.8.4';
 const LLM_TIMEOUT_MS = 30_000;
 
 const EXTRACT_SYSTEM = `You are a claim extractor for a personal knowledge management system.
@@ -17,6 +17,7 @@ CRITICAL RULES:
 3. Capture relationships between entities: "RunLedger acts as CI regression gate for Coffee" → subject: RunLedger, predicate: description_is, object: "CI regression gate for Coffee"
 4. Capture decisions and their rationale: "Chose X over Y because Z"
 5. Set subject_type for each claim: person, tool, organisation, project, decision, concept, event, preference
+6. The scope is where the text is kept, not what it is about. Never use the scope or a part of its name as a subject unless the text itself names it.
 
 PREDICATES (use these exactly):
 - description_is: what something IS or DOES (most common — use for definitions, roles, purposes)

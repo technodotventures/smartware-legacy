@@ -299,6 +299,14 @@ export interface ProduceObservationContext {
 }
 
 /**
+ * What a text is about, when its scope alone says so. A `client:` or `project:` scope is named after
+ * its client or project. Every other scope only says where a text is kept, so it has no subject.
+ */
+function scopeSubject(scope: string): string {
+  return /^(?:client|project):(?!default$)/.test(scope) ? scope : '';
+}
+
+/**
  * Extract claim versions from one raw observation without committing them.
  * Shared by the synchronous REFLECT handler and the background compile queue
  * so both paths produce identical claim records, receipts, and dedup
@@ -311,7 +319,6 @@ export async function produceObservationClaims(
   bodyText: string,
   ctx: ProduceObservationContext,
 ): Promise<ObservationProduction> {
-  const subjectName = obs.scope.split('/').pop() ?? obs.scope;
   let detClaims: ReflectionCandidate[];
   let extractedEntities: Array<{ name: string; type: string }>;
   if (isSessionCheckpointContent(obs.content.body)) {
@@ -346,9 +353,7 @@ export async function produceObservationClaims(
       return { outcome: 'no_claims', candidates_found: 0, records: [], fact_identity: [], llm_tried: false, llm_failed: false, llm_skippedsensitive: false };
     }
   } else {
-    const extracted = extractDeterministic(
-      bodyText, obs.scope, subjectName, obs.source.observed_at,
-    );
+    const extracted = extractDeterministic(bodyText, obs.scope, scopeSubject(obs.scope), obs.source.observed_at);
     detClaims = extracted.claims;
     extractedEntities = extracted.entities;
   }

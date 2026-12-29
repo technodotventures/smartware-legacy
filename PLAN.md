@@ -40,6 +40,10 @@ links: [claims]
 tech: L1 claim store: entities, corroboration, conflicts, fingerprints, replay, tombstones
 files: [src/layer1/**]
 needs: [evidence]
+- [x] Never use a scope name as the subject of a fact {#claims-scope-subject}
+  tech: src/protocol/reflect.ts (scopeSubject)
+  by: claude
+  from: agent
 - [x] Retain the subject of budgets and decisions {#claims-subject}
   by: codex
   from: agent
