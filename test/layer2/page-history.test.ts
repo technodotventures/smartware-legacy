@@ -50,7 +50,7 @@ describe('page history without Git', () => {
     expect((await compileOneNote(dataDir)).version).toMatch(/^[0-9a-f]+$/);
   });
 
-  it('keeps compiling when Git refuses to run', async () => {
+  it.skipIf(process.platform === 'win32')('keeps compiling when Git refuses to run', async () => {
     const bin = scratch();
     fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexit 69\n', { mode: 0o755 });
     process.env['PATH'] = `${bin}${path.delimiter}${searchPath}`;
