@@ -70,27 +70,36 @@ export class LLMRequestError extends Error {
   }
 }
 
-function errorDetail(body: string): { code: string; text: string } {
+function errorDetail(body: string): { codes: string; message: string } {
   let value: unknown = body;
   try { value = JSON.parse(body); } catch { /* Some gateways answer in plain text. */ }
   const error = value && typeof value === 'object' && 'error' in value ? value.error : value;
-  if (!error || typeof error !== 'object') return { code: '', text: typeof error === 'string' ? error : '' };
-  const { code, type, message } = error as { code?: unknown; type?: unknown; message?: unknown };
-  return { code: [code, type].join(' '), text: [code, type, message].join(' ') };
+  if (!error || typeof error !== 'object') return { codes: '', message: typeof error === 'string' ? error : '' };
+  const { code, type, message, details, metadata } = error as {
+    code?: unknown; type?: unknown; message?: unknown;
+    details?: { error_code?: unknown } | null; metadata?: { error_type?: unknown; limit_source?: unknown } | null;
+  };
+  // Anthropic says what kind of rate limit it is only in `details`, and OpenRouter only in `metadata`.
+  const codes = [code, type, details?.error_code, metadata?.error_type, metadata?.limit_source];
+  return { codes: codes.join(' '), message: typeof message === 'string' ? message : '' };
 }
 
+const SPENT = /credit|quota|billing|payment|insufficient[_ -]funds|spend(?:ing)?[_ -]limit|usage[_ -]?limit[_ -]?exceeded|API usage limits|balance[_ -](?:low|depleted|exhausted)|key[_ -]limit|_budget\b/i;
+
 function refusalOf(status: number, body: string): LLMRefusal | null {
-  const { code, text } = errorDetail(body);
-  if (status === 402) return 'credit';
+  const { codes, message } = errorDetail(body);
+  // OpenRouter holds back part of a small balance while other requests run.
+  if (status === 402) return /in_flight_budget/.test(codes) ? 'rate_limited' : 'credit';
   if (status === 401) return 'credentials';
   if (status === 404) return 'model';
   if (status === 400 || status === 403 || status === 429) {
-    // A rate limit can suggest adding a payment method. It is still a rate limit.
-    const paced = /rate_limit/.test(code);
-    if (!paced && /credit|quota|billing|insufficient[_ -]funds|spend(?:ing)?[_ -]limit|key limit exceeded/i.test(text)) return 'credit';
+    if (SPENT.test(codes)) return 'credit';
+    // A rate limit can suggest adding credit or a payment method. It is still a rate limit.
+    const paced = /rate[_ -]?limit/i.test(codes) || /^rate limit/i.test(message);
+    if (!paced && SPENT.test(message)) return 'credit';
     if (status === 429) return 'rate_limited';
     // A provider can also use 403 for a text it will not read.
-    if (status === 403) return /moderat|flagged|safety|policy/i.test(text) ? null : 'credentials';
+    if (status === 403) return /moderat|flagged|safety|policy|refus|request blocked/i.test(codes + ' ' + message) ? null : 'credentials';
   }
   return [502, 503, 504, 529].includes(status) ? 'unavailable' : null;
 }

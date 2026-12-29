@@ -13,6 +13,10 @@ this file as it works.
 tech: L0 append-only observation log and the storage durability around it (integrity chain, idempotency, fencing)
 files: [src/core.ts, src/compile_queue/**, src/layer0/**, src/storage/**, docs/atomicity.md]
 links: [claims]
+- [x] Tell a spent account from a busy one, also for spend limits {#evidence-refusal-reason}
+  tech: src/extraction/llm.ts (refusalOf)
+  by: claude
+  from: agent
 - [x] Drop extraction results when the owner removes a note during processing {#retire-extraction}
   by: codex
   from: agent

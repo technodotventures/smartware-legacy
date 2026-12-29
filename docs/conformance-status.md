@@ -54,6 +54,12 @@ Specification v1.6.16 conformance.
     which holds a category and never the provider's text. With `waitForLLM`
     or `wait_for_llm`, unread notes stay queued for a later run. The default
     still reads them with local rules.
+  - The provider's error code decides why a request was refused, and its
+    message counts only when no code names a rate limit. A spend limit is
+    `credit`, whether the provider or the owner set it: Anthropic's
+    `enforced_spend_limit_reached` and "API usage limits", and OpenRouter's
+    budgets and key limits. OpenRouter's free daily limit and its in-flight
+    budget pass by themselves, so they are `rate_limited`.
   - A page that a model wrote is kept while its claims have not changed.
     Before, every compile with a model asked for every page again, and a
     compile without one replaced the model's text.
