@@ -56,6 +56,13 @@ CONFIDENCE:
 Respond with ONLY a JSON array. No markdown fences. No explanation.
 Each claim: { subject_name, subject_type, predicate, object, scope, validity: { from, to }, epistemic, confidence, sensitive }`;
 
+/** Whether a run may ask the model. A function is asked before each request, so a host can stop using the model during a run. */
+export type LLMUse = boolean | (() => boolean);
+
+export function mayUseLLM(use: LLMUse | undefined): boolean {
+  return typeof use === 'function' ? use() : use === true;
+}
+
 type SupportedProvider = Exclude<SmartwareConfig['llm']['provider'], 'none'>;
 
 /** Why a provider turned a request away for a reason that would stop the next one too. */

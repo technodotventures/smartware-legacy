@@ -2046,7 +2046,7 @@ async function initialiseDataDir(dataDir: string, ownerId?: string): Promise<Sma
 export { pageCitedClaimIds, readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
 export { detectSecrets } from './layer0/secrets.js';
 export { DEFAULT_COMPILE_BATCH_LIMIT } from './compile_queue/index.js';
-export type { LLMRefusal } from './extraction/llm.js';
+export type { LLMRefusal, LLMUse } from './extraction/llm.js';
 export { searchQueryTerms, searchQueryWords } from './layer3/search.js';
 export * from './config.js';
 export * from './layer0/types.js';

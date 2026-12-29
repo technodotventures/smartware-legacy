@@ -12,6 +12,7 @@ import { SmartwareCore } from '../../src/core.js';
 import { extractClaimsLLM, LLMRequestError } from '../../src/extraction/llm.js';
 
 const OWNER = { type: 'person' as const, id: 'user:owner', display_name: 'Owner' };
+const OPERATION = 'op_01J00000000000000000000001';
 const NO_CREDIT = () => reply(400, { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } });
 
 const opened: SmartwareCore[] = [];
@@ -112,6 +113,36 @@ describe('the queue', () => {
     expect(batch).not.toHaveProperty('llm_refusal');
     expect(slow).toHaveBeenCalledTimes(2);
   });
+
+  it('reads private notes at once while the host knows of a refusal, and leaves the others in their place', async () => {
+    const core = await openCore();
+    for (const name of ['Acacia', 'Birch', 'Cedar']) await observe(core, `Project ${name} is approved.`);
+    const dropped = await observe(core, 'Project Dogwood is approved.');
+    await core.forget({ actor: OWNER, target: { type: 'observation', id: dropped.id }, mode: 'tombstone', reason: 'test' });
+    const secret = await observe(core, 'Private deadline: 2026-10-01.', { sensitive: true });
+    const oldest = core.compileQueueStats()?.timing.oldest_pending_at;
+    const asked = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => NO_CREDIT());
+
+    for (const useLLM of [true, false]) {
+      const batch = await core.drainCompileQueue({ limit: 2, useLLM, waitForLLM: true, llmRefusal: 'credit' });
+      expect(batch).toMatchObject({ processed: useLLM ? 1 : 0, waiting: 0, llm_refusal: 'credit' });
+      expect(core.compileQueueStats()).toMatchObject({ pending_count: 3, statuses: { running: 0 }, timing: { oldest_pending_at: oldest } });
+    }
+    expect(core.getObservationFreshness(secret.id)).toBe('EXTRACTED');
+    expect(core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'], include_sensitive: true }).claims.length).toBeGreaterThan(0);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('stops asking in the middle of a batch when the host turns the model off', async () => {
+    const core = await openCore();
+    for (const name of ['Acacia', 'Birch', 'Cedar']) await observe(core, `Project ${name} is approved.`);
+    let on = true;
+    const model = workingModel();
+    const answer = model.getMockImplementation()!;
+    model.mockImplementation((...request) => { on = false; return answer(...request); });
+    expect(await core.drainCompileQueue({ useLLM: () => on, waitForLLM: true })).toMatchObject({ processed: 3, waiting: 0 });
+    expect(model).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('compile', () => {
@@ -175,6 +206,52 @@ describe('compile', () => {
     const { telemetry } = await core.compile({ actor: OWNER, scope: 'personal', use_llm: true });
     expect(telemetry).toMatchObject({ llm_refusal: 'credit', llm_synthesis_attempted: 1, llm_synthesis_failed: 1 });
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('compile without the model', () => {
+  it('rebuilds pages while the host knows of a refusal, and keeps the notes for the model', async () => {
+    const core = await openCore();
+    for (const name of ['Acacia', 'Birch', 'Cedar']) await observe(core, `Project ${name} is approved.`);
+    await observe(core, 'Project Birch is owned by Dana.');
+    const model = workingModel();
+    const { audit } = await core.compile({ actor: OWNER, scope: 'personal', use_llm: true });
+    const topic = (name: string) => audit.find(entry => entry.entity_name === name)!;
+    const page = (name: string) => fs.readFileSync(topic(name).path, 'utf-8');
+    const approved = (name: string) => core.readKnowledgeGraph({ actor: OWNER, scopes: ['personal'] }).claims
+      .find(claim => claim.subject_id === topic(name).entity_id && claim.object.value === 'approved')!.claim_id;
+    const untouched = page('Cedar');
+    await core.correct({ actor: OWNER, target_claim_id: approved('Acacia'), corrected_object: { type: 'enum', value: 'cancelled' }, reason: 'test' });
+    await core.forget({ actor: OWNER, target: { type: 'claim', id: approved('Birch') }, mode: 'tombstone', reason: 'test' });
+    await observe(core, 'Project Elm is approved.');
+    const secret = await observe(core, 'Private deadline: 2026-10-01.', { sensitive: true });
+    model.mockClear();
+
+    const run = { actor: OWNER, scope: 'personal', use_llm: false, wait_for_llm: true, operation_id: OPERATION };
+    const paused = await core.compile({ ...run, llm_refusal: 'credit' });
+    expect(paused.telemetry).toMatchObject({ llm_refusal: 'credit', llm_waiting: 1, llm_extraction_attempted: 0, llm_synthesis_attempted: 0 });
+    expect(core.getObservationFreshness(secret.id)).toBe('EXTRACTED');
+    expect(page('Acacia')).toContain('cancelled');
+    for (const name of ['Acacia', 'Birch']) expect(page(name)).not.toContain('approved');
+    expect(page('Cedar')).toBe(untouched);
+    expect(core.compileQueueStats()?.freshness.unverified).toBe(1);
+    expect(model).not.toHaveBeenCalled();
+    // The host's knowledge is not part of the operation, so a retry after the refusal still matches.
+    expect((await core.compile(run)).telemetry.replayed).toBe(true);
+  });
+
+  it('stops asking for notes and pages when the host turns the model off', async () => {
+    const core = await openCore();
+    for (const name of ['Acacia', 'Birch', 'Cedar']) await observe(core, `Project ${name} is approved.`);
+    const model = workingModel();
+    let left = 1;
+    const notes = await core.compile({ actor: OWNER, scope: 'personal', use_llm: () => left-- > 0 });
+    expect(notes.telemetry).toMatchObject({ llm_extraction_attempted: 1, llm_synthesis_attempted: 0 });
+    left = 2;
+    const pages = await core.compile({ actor: OWNER, scope: 'personal', use_llm: () => left-- > 0 });
+    expect(pages.telemetry).toMatchObject({ llm_extraction_attempted: 0, llm_synthesis_attempted: 2 });
+    expect(pages.pages_compiled).toBeGreaterThan(2);
+    expect(model).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -94,23 +94,24 @@ export class CompileQueue {
   /**
    * Atomically claim up to `limit` pending jobs: status → 'running',
    * attempts + 1, attempt_started_at = now. The claim is one transaction so
-   * concurrent workers can never claim the same observation.
+   * concurrent workers can never claim the same observation. Jobs that
+   * `accept` turns down keep their place in the queue.
    */
-  claimBatch(limit: number, now = new Date().toISOString()): CompileJob[] {
+  claimBatch(limit: number, accept?: (observationId: string) => boolean, now = new Date().toISOString()): CompileJob[] {
     if (limit <= 0) return [];
     return this.db.transaction(() => {
-      const rows = this.db.prepare(
-        `SELECT observation_id, scope FROM compile_jobs
+      const pending = this.db.prepare(
+        `SELECT observation_id FROM compile_jobs
          WHERE status = 'pending' ORDER BY updated_at ASC, observation_id ASC LIMIT ?`,
-      ).all(limit) as Array<{ observation_id: string; scope: string }>;
-      if (rows.length === 0) return [] as CompileJob[];
+      ).pluck().all(accept ? -1 : limit) as string[];
+      const claimed = accept ? pending.filter(accept).slice(0, limit) : pending;
       const update = this.db.prepare(`
         UPDATE compile_jobs SET status = 'running', attempts = attempts + 1,
           attempt_started_at = ?, updated_at = ?
         WHERE observation_id = ?
       `);
-      for (const row of rows) update.run(now, now, row.observation_id);
-      return rows.map(row => this.get(row.observation_id)!) as CompileJob[];
+      for (const id of claimed) update.run(now, now, id);
+      return claimed.map(id => this.get(id)!);
     })();
   }
 

@@ -49,7 +49,7 @@ import {
   type OpsIndex,
 } from '../ops_log/index.js';
 import type { ActiveClaimVersion } from '../layer1/jsonl.js';
-import type { LLMRefusal } from '../extraction/llm.js';
+import { mayUseLLM, type LLMRefusal, type LLMUse } from '../extraction/llm.js';
 
 /** Background loop interval default (used by startCompileWorker). */
 export const DEFAULT_COMPILE_INTERVAL_MS = 2000;
@@ -79,9 +79,9 @@ export interface CompileBatchResult {
   extracted: number;
   failed: number;
   failed_observation_ids: string[];
-  /** Still queued, because the model provider turned requests away (`waitForLLM`). */
+  /** Put back in the queue, because the model provider turned requests away (`waitForLLM`). */
   waiting: number;
-  /** Why it turned them away. The batch did not ask it again. */
+  /** Why it turned them away, now or before (`llmRefusal`). The batch did not ask it again. */
   llm_refusal?: LLMRefusal;
 }
 
@@ -114,12 +114,18 @@ function errorLabel(error: unknown): string {
 
 export interface CompileBatchOptions {
   limit?: number;
-  useLLM?: boolean;
+  useLLM?: LLMUse;
   /**
    * When the model provider turns requests away (no credit, a refused key, no connection), keep the
    * observations it has not read in the queue. Without this, local rules read them and they are complete.
    */
   waitForLLM?: boolean;
+  /**
+   * Set when the host already knows that the model provider turns requests away. The batch then sends no
+   * request, whatever `useLLM` says. With `waitForLLM` it takes only the jobs that need no model, such as
+   * private observations, and leaves the others in their place in the queue.
+   */
+  llmRefusal?: LLMRefusal;
 }
 
 /**
@@ -132,9 +138,17 @@ export async function runCompileBatch(
   retry?: { observationId: string; scope: string },
 ): Promise<CompileBatchResult> {
   const limit = opts.limit ?? DEFAULT_COMPILE_BATCH_LIMIT;
-  const jobs = retry ? ctx.queue.claimFailure(retry.observationId, retry.scope) : ctx.queue.claimBatch(limit);
+  const llm: LLMRunState = { refusal: opts.llmRefusal, wait: opts.waitForLLM === true };
+  // A refusal concerns the observations that a model reads, so it counts as a run with a model.
+  const useLLM: LLMUse = opts.llmRefusal ? true : opts.useLLM ?? false;
+  const jobs = retry
+    ? ctx.queue.claimFailure(retry.observationId, retry.scope)
+    : ctx.queue.claimBatch(limit, llm.refusal && llm.wait ? id => !ctx.layer0.mayReachModel(id) : undefined);
   if (jobs.length === 0) {
-    return { claimed: 0, processed: 0, new_claims: 0, claim_versions_written: 0, extracted: 0, failed: 0, failed_observation_ids: [], waiting: 0 };
+    return {
+      claimed: 0, processed: 0, new_claims: 0, claim_versions_written: 0, extracted: 0, failed: 0, failed_observation_ids: [], waiting: 0,
+      ...(llm.refusal ? { llm_refusal: llm.refusal } : {}),
+    };
   }
 
   const jobIds = new Set(jobs.map(job => job.observation_id));
@@ -149,7 +163,6 @@ export async function runCompileBatch(
     ? { opsDir: ctx.opsDir, fence: ctx.fence ?? null }
     : undefined;
   const produce = opts.produce ?? produceObservationClaims;
-  const llm: LLMRunState = { wait: opts.waitForLLM === true };
   let waiting = 0;
   const contexts = new Map<string, Set<string>>();
   const pending: Array<{
@@ -221,7 +234,7 @@ export async function runCompileBatch(
         dataDir: ctx.dataDir,
         store: ctx.store,
         config: ctx.config,
-        useLLM: opts.useLLM === true,
+        useLLM: mayUseLLM(useLLM),
         llm,
         podActorId: actorId,
         commitTs: new Date().toISOString(),

@@ -17,6 +17,14 @@ links: [claims]
   tech: src/extraction/llm.ts (refusalOf)
   by: claude
   from: agent
+- [x] Read private notes and refresh pages while the model provider refuses {#evidence-known-refusal}
+  tech: llmRefusal / llm_refusal in src/compile_queue/worker.ts + src/protocol/reflect.ts
+  by: claude
+  from: agent
+- [x] Stop using the model in the middle of a run {#evidence-model-off}
+  tech: src/extraction/llm.ts (mayUseLLM)
+  by: claude
+  from: agent
 - [x] Drop extraction results when the owner removes a note during processing {#retire-extraction}
   by: codex
   from: agent
@@ -170,6 +178,7 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-30: A host tells a run about a refusal it already knows, instead of the engine remembering one. The host learns first when an account works again, and the queue file keeps its format.
 - 2026-12-29: Page history in Git is optional (ADR-0024). Smartware 0.8.4 keeps the 0.8 wire and storage formats: new reads and options are additive, and defaults stay as they were.
 - 2026-12-28: Keep extraction retries local and owner initiated. Retry only a live failed observation in the requested scope using the existing worker, receipt and freshness rules.
 - 2026-12-28: Keep the maintenance release compatible with existing 0.8 data. Changes to search, extraction and read filters must preserve existing wire and storage formats.

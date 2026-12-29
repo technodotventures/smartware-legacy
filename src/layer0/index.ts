@@ -252,6 +252,18 @@ export class Layer0Index {
   }
 
   /**
+   * Whether compiling this observation can involve a model. Private evidence and mutation events never
+   * reach one, and retired evidence is not compiled at all.
+   */
+  mayReachModel(obsId: string): boolean {
+    return this.stmt(`
+      SELECT 1 FROM observations WHERE id = ? AND effective_status = 'accepted'
+        AND sensitive = 0 AND visibility != 'private'
+        AND type NOT IN ('claim_extracted', 'correction', 'tombstone', 'erasure')
+    `).get(obsId) !== undefined;
+  }
+
+  /**
    * §11.2b re-scope: one-query snapshot of every observation's effective
    * status. The compile gather + reconcile stages call getEffectiveStatus per
    * observation (100k cached-statement SELECTs at 50k obs ≈ 2.5-5% of the

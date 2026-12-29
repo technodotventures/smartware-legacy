@@ -60,6 +60,14 @@ Specification v1.6.16 conformance.
     `enforced_spend_limit_reached` and "API usage limits", and OpenRouter's
     budgets and key limits. OpenRouter's free daily limit and its in-flight
     budget pass by themselves, so they are `rate_limited`.
+  - A host that already knows of a refusal passes it on: `llmRefusal` for
+    `drainCompileQueue`, `llm_refusal` for `compile`. The run sends no request.
+    With `waitForLLM` or `wait_for_llm`, public notes keep their place in the
+    queue, while local rules read private ones. `compile` also rebuilds the
+    pages with local rules, so a corrected or forgotten fact leaves them.
+  - `useLLM` and `use_llm` also accept a function. It is asked before each model
+    request, so a host can turn the model off during a run. The rest of the run
+    then uses local rules.
   - A page that a model wrote is kept while its claims have not changed.
     Before, every compile with a model asked for every page again, and a
     compile without one replaced the model's text.

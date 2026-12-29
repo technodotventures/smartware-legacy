@@ -32,7 +32,7 @@ import {
 import { computeStructuredClaimFingerprint } from '../layer1/fingerprint.js';
 import { readAll } from '../layer0/log.js';
 import { extractDeterministic } from '../extraction/deterministic.js';
-import { extractClaimsLLM, LLMRequestError, type LLMRefusal } from '../extraction/llm.js';
+import { extractClaimsLLM, LLMRequestError, mayUseLLM, type LLMRefusal, type LLMUse } from '../extraction/llm.js';
 import { computePayloadHash } from '../layer0/idempotency.js';
 import {
   appendOpLogEntries,
@@ -61,7 +61,7 @@ export interface CompileParams {
   actor: Actor;
   scope?: string;
   entity_id?: string;
-  use_llm?: boolean;
+  use_llm?: LLMUse;
   operation_id?: string;
   /**
    * When the model provider turns requests away (no credit, a refused key, no connection), leave the
@@ -69,6 +69,12 @@ export interface CompileParams {
    * them and they are complete.
    */
   wait_for_llm?: boolean;
+  /**
+   * Set when the host already knows that the model provider turns requests away. The run then starts as
+   * if it had just been refused, whatever `use_llm` says: it sends no request, local rules read private
+   * observations and rebuild the pages, and `wait_for_llm` leaves the other observations for a later run.
+   */
+  llm_refusal?: LLMRefusal;
   /**
    * §11.2b re-scope: defer L2 wiki synthesis out of the synchronous handler.
    * When true, handleCompile runs claim production + L1/L3/freshness +
@@ -296,7 +302,7 @@ export interface ObservationProduction {
 
 /** What a run knows about its model provider. Shared by every observation in that run. */
 export interface LLMRunState {
-  /** Set by the first refusal. No observation after it asks the provider again. */
+  /** Set by the first refusal, or by a host that knows of one. No observation after it asks the provider. */
   refusal?: LLMRefusal;
   /** Leave unread observations for a later run instead of using local rules alone. */
   wait: boolean;
@@ -345,9 +351,15 @@ export async function produceObservationClaims(
   bodyText: string,
   ctx: ProduceObservationContext,
 ): Promise<ObservationProduction> {
+  const isCheckpoint = isSessionCheckpointContent(obs.content.body);
+  const llmConfigured = !isCheckpoint && ctx.useLLM && ctx.config.llm.provider !== 'none';
+  const llm_skippedsensitive = llmConfigured && restrictedObservation(obs);
+  const llmWanted = llmConfigured && !llm_skippedsensitive;
+  if (llmWanted && ctx.llm?.refusal && ctx.llm.wait) return waitingForLLM(false);
+
   let detClaims: ReflectionCandidate[];
   let extractedEntities: Array<{ name: string; type: string }>;
-  if (isSessionCheckpointContent(obs.content.body)) {
+  if (isCheckpoint) {
     try {
       const checkpoint = validateSessionCheckpoint(obs.content.body);
       if (checkpoint.scope !== obs.scope) {
@@ -387,33 +399,26 @@ export async function produceObservationClaims(
   let llmClaims: ReflectionCandidate[] = [];
   let llm_tried = false;
   let llm_failed = false;
-  let llm_skippedsensitive = false;
-  if (!isSessionCheckpointContent(obs.content.body) && ctx.useLLM && ctx.config.llm.provider !== 'none') {
-    if (restrictedObservation(obs)) {
-      llm_skippedsensitive = true;
-    } else if (ctx.llm?.refusal) {
-      if (ctx.llm.wait) return waitingForLLM(false);
-    } else {
-      llm_tried = true;
-      try {
-        // Old or protected entities must not leak through the entity hints
-        // sent while extracting an unrelated public observation.
-        const activeClaims = ctx.store.getActiveClaims(obs.scope);
-        const allowed = new Set(activeClaims.map(c => c.subject_id));
-        for (const claim of activeClaims) if (claim.sensitive) allowed.delete(claim.subject_id);
-        const llmResult = await extractClaimsLLM(
-          bodyText, obs.scope, obs.source.observed_at,
-          ctx.store.getAllEntities(obs.scope).filter(entity => allowed.has(entity.id)), ctx.config,
-        );
-        llmClaims = llmResult.claims;
-      } catch (error) {
-        llm_failed = true;
-        // Deterministic extraction remains available; telemetry records degradation.
-        const refusal = error instanceof LLMRequestError ? error.refusal : null;
-        if (refusal && ctx.llm) {
-          if (ctx.llm.wait || refusal !== 'rate_limited') ctx.llm.refusal = refusal;
-          if (ctx.llm.wait) return waitingForLLM(true);
-        }
+  if (llmWanted && !ctx.llm?.refusal) {
+    llm_tried = true;
+    try {
+      // Old or protected entities must not leak through the entity hints
+      // sent while extracting an unrelated public observation.
+      const activeClaims = ctx.store.getActiveClaims(obs.scope);
+      const allowed = new Set(activeClaims.map(c => c.subject_id));
+      for (const claim of activeClaims) if (claim.sensitive) allowed.delete(claim.subject_id);
+      const llmResult = await extractClaimsLLM(
+        bodyText, obs.scope, obs.source.observed_at,
+        ctx.store.getAllEntities(obs.scope).filter(entity => allowed.has(entity.id)), ctx.config,
+      );
+      llmClaims = llmResult.claims;
+    } catch (error) {
+      llm_failed = true;
+      // Deterministic extraction remains available; telemetry records degradation.
+      const refusal = error instanceof LLMRequestError ? error.refusal : null;
+      if (refusal && ctx.llm) {
+        if (ctx.llm.wait || refusal !== 'rate_limited') ctx.llm.refusal = refusal;
+        if (ctx.llm.wait) return waitingForLLM(true);
       }
     }
   }
@@ -679,7 +684,7 @@ export async function handleCompile(
     actor_id: params.actor.id,
     scope: params.scope ?? null,
     entity_id: params.entity_id ?? null,
-    use_llm: params.use_llm ?? false,
+    use_llm: Boolean(params.use_llm),
   });
   // Intent matching via the derived SQLite ops index (spec §7 landmine):
   // resolve the parent entry by PK instead of a full JSONL scan per compile.
@@ -722,7 +727,10 @@ export async function handleCompile(
     return replayedReflectResult(parentEntry);
   }
 
+  // A refusal concerns the observations that a model reads, so it counts as a run with a model.
+  const useLLM: LLMUse = params.llm_refusal ? true : params.use_llm ?? false;
   let reflectionStats: ReflectAutoStats = {
+    llmRefusal: params.llm_refusal,
     claimsCreated: 0,
     llmAttempted: 0,
     llmFailed: 0,
@@ -756,8 +764,8 @@ export async function handleCompile(
         store,
         targetScope,
         config,
-        params.use_llm === true,
-        params.wait_for_llm === true,
+        useLLM,
+        { refusal: params.llm_refusal, wait: params.wait_for_llm === true },
         commitCtx,
         entityHints,
         commitHooks,
@@ -797,7 +805,7 @@ export async function handleCompile(
     scope: targetScope,
     entityId: params.entity_id,
     // A provider that has just turned the notes away would turn the pages away too.
-    useLLM: params.use_llm === true && !reflectionStats.llmRefusal,
+    useLLM: reflectionStats.llmRefusal ? false : useLLM,
     observations: dataDir ? observations : undefined,
   };
 
@@ -947,8 +955,8 @@ async function reflectAutoCreateClaims(
    *  caller) — the filter below treats absence as "no scope filter". */
   scope: string | undefined,
   config: SmartwareConfig,
-  useLLM: boolean,
-  waitForLLM: boolean,
+  useLLM: LLMUse,
+  llm: LLMRunState,
   commitCtx?: CommitContext,
   entityHints?: Map<string, { name: string; type: string; predicate?: string; sensitive?: boolean }>,
   commitHooks?: ReflectCommitHooks,
@@ -962,7 +970,6 @@ async function reflectAutoCreateClaims(
   let llmFailed = 0;
   let llmSkippedSensitive = 0;
   let llmWaiting = 0;
-  const llm: LLMRunState = { wait: waitForLLM };
 
   const processedObsIds = new Set<string>();
   if (commitCtx) {
@@ -1059,7 +1066,7 @@ async function reflectAutoCreateClaims(
         dataDir,
         store,
         config,
-        useLLM,
+        useLLM: mayUseLLM(useLLM),
         llm,
         podActorId,
         commitTs: new Date().toISOString(),

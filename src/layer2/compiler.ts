@@ -15,7 +15,7 @@ import { confidenceToBucket, epistemicToTag, type EpistemicLabel } from '../laye
 import { replayCatchUp } from '../layer1/replay.js';
 import { resetEntityTelemetry, getEntityMergeLog, getNewEntityLog } from '../layer1/entities.js';
 import { extractDeterministic } from '../extraction/deterministic.js';
-import { compileMarkdownLLM, LLMRequestError, type LLMRefusal } from '../extraction/llm.js';
+import { compileMarkdownLLM, LLMRequestError, mayUseLLM, type LLMRefusal, type LLMUse } from '../extraction/llm.js';
 import type { SmartwareConfig } from '../config.js';
 import type { Frontmatter, CompiledPage, CompilationAudit, CompileTelemetry, EntityMerge, PageEnvelope, PageNotice } from './types.js';
 import { PAGE_CATEGORY_DIRS } from './paths.js';
@@ -59,7 +59,7 @@ function stripUserMetadataForExtraction(value: unknown): unknown {
 export interface CompileOptions {
   scope?: string;
   entityId?: string;
-  useLLM?: boolean;
+  useLLM?: LLMUse;
   /**
    * §11.2b re-scope: observations already parsed by the caller (reflect
    * production). Without it, compile() re-reads the whole evidence JSONL in
@@ -244,7 +244,7 @@ export async function compile(
     let paragraph: string;
     let fullPage: string;
 
-    const llmConfigured = options.useLLM === true && config.llm.provider !== 'none';
+    const llmConfigured = config.llm.provider !== 'none' && mayUseLLM(options.useLLM);
     if (llmConfigured && sensitive) llmSynthesisSkippedSensitive++;
     let usedLLM = false;
     if (llmConfigured && !sensitive && !llmRefusal) {
