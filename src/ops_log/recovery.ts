@@ -104,6 +104,11 @@ function markdownFiles(root: string): string[] {
   return files;
 }
 
+/** Tombstone pages live directly in `tombstones/`, whichever separator the system uses. */
+export function pageSurface(filePath: string): 'tombstone' | 'l2' {
+  return filePath.split(/[\\/]/).at(-2) === 'tombstones' ? 'tombstone' : 'l2';
+}
+
 function pageOperationId(filePath: string): string | null {
   const raw = readFileSync(filePath, 'utf8');
   // The endorsement's operation id is durable recovery metadata: it lives in the page's derived
@@ -840,7 +845,7 @@ export function runRecovery(ctx: RecoveryContext): RecoveryReport {
       const operationId = pageOperationId(filePath);
       if (!operationId || committed.has(operationId) || staleRejectedIds.has(operationId)) continue;
       orphans.push({
-        surface: filePath.includes(`${join('', 'tombstones')}/`) ? 'tombstone' : 'l2',
+        surface: pageSurface(filePath),
         locator: relative(ctx.wikiDir, filePath),
         operation_id: operationId,
       });

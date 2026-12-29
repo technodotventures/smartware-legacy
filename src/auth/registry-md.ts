@@ -13,11 +13,10 @@
 //   - A later PR will migrate writes through the markdown surface; that
 //     work introduces a parser and round-trip semantics.
 
-import { renameSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Grant, SmartwareConfig } from '../config.js';
-import { ensurePrivateDirectory, writePrivateFile } from '../storage/private-fs.js';
+import { ensurePrivateDirectory, renameWithRetry, writePrivateFile } from '../storage/private-fs.js';
 
 function capabilityList(grant: Grant): string {
   const ops = (Object.keys(grant.capabilities) as Array<keyof Grant['capabilities']>).filter(
@@ -100,7 +99,7 @@ export function writeRegistryMarkdown(dataDir: string, config: SmartwareConfig):
   const content = renderRegistryMarkdown(config);
   const tmpPath = `${path}.tmp`;
   writePrivateFile(tmpPath, content, 'utf-8');
-  // renameSync is atomic on the same filesystem.
-  renameSync(tmpPath, path);
+  // A rename is atomic on the same filesystem.
+  renameWithRetry(tmpPath, path);
   return path;
 }
