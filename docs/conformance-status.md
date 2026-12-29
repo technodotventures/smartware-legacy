@@ -48,6 +48,15 @@ Specification v1.6.16 conformance.
   - Deterministic extraction no longer uses a scope name as the subject of a
     fact. Only `client:` and `project:` scopes, which are named after their
     subject, still supply one. Facts that are already stored do not change.
+  - A model provider that turns requests away (no credit, a refused key, a
+    missing model, no connection) is asked once per run instead of once per
+    note and page. `drainCompileQueue` and `compile` say why in `llm_refusal`,
+    which holds a category and never the provider's text. With `waitForLLM`
+    or `wait_for_llm`, unread notes stay queued for a later run. The default
+    still reads them with local rules.
+  - A page that a model wrote is kept while its claims have not changed.
+    Before, every compile with a model asked for every page again, and a
+    compile without one replaced the model's text.
   - `updateGrant({ actor, grant_id, ... })` changes a grant under the same id
     and records one `consent_change`. `grant`, `revoke` and `updateGrant` now
     refresh `agents/registry.md`.

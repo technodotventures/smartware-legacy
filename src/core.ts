@@ -129,6 +129,7 @@ import {
   runCompileBatch,
   syncCompileQueue,
   DEFAULT_COMPILE_BATCH_LIMIT,
+  type CompileBatchOptions,
   type CompileBatchResult,
   type CompileJobStatus,
   type CompileQueue,
@@ -1317,7 +1318,7 @@ export class SmartwareCore {
    * null when the compile queue is unavailable (derived-DB failure).
    */
   async drainCompileQueue(
-    opts: { limit?: number; useLLM?: boolean } = {},
+    opts: CompileBatchOptions = {},
   ): Promise<CompileBatchResult | null> {
     this.fenceGuard('drainCompileQueue');
     const ctx = this.compileWorkerContext();
@@ -2045,6 +2046,7 @@ async function initialiseDataDir(dataDir: string, ownerId?: string): Promise<Sma
 export { pageCitedClaimIds, readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
 export { detectSecrets } from './layer0/secrets.js';
 export { DEFAULT_COMPILE_BATCH_LIMIT } from './compile_queue/index.js';
+export type { LLMRefusal } from './extraction/llm.js';
 export { searchQueryTerms, searchQueryWords } from './layer3/search.js';
 export * from './config.js';
 export * from './layer0/types.js';

@@ -125,7 +125,7 @@ export class CompileQueue {
     `).all(now, now, observationId, scope) as CompileJob[];
   }
 
-  /** Another job this extraction depended on retired before the commit. */
+  /** Put a claimed job back: its extraction depended on a retired job, or on a model that was unavailable. */
   defer(observationId: string, now = new Date().toISOString()): void {
     this.db.prepare(`
       UPDATE compile_jobs SET status = 'pending', attempt_started_at = NULL, updated_at = ?

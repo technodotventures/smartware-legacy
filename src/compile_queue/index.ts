@@ -30,6 +30,7 @@ export {
   syncCompileQueue,
 } from './worker.js';
 export type {
+  CompileBatchOptions,
   CompileBatchResult,
   CompileWorkerContext,
 } from './worker.js';

@@ -2,7 +2,7 @@
 
 import { restrictedObservation } from '../layer0/types.js';
 import Database from 'better-sqlite3';
-import type { CompiledPage, FreshnessCounts } from '../layer2/types.js';
+import type { FreshnessCounts } from '../layer2/types.js';
 import { stripEnvelopeBlock } from '../layer2/envelope.js';
 import type { Claim, Entity } from '../layer1/types.js';
 import type { ClaimStore } from '../layer1/store.js';
@@ -213,6 +213,13 @@ function observationFromRow(row: Record<string, unknown>): ObservationSearchResu
   };
 }
 
+/** The parts of a page that search reads. */
+interface PageToIndex {
+  envelope: { entity_id: string; entity: string };
+  frontmatter: { scope: string };
+  raw: string;
+}
+
 export class SearchIndex {
   private db: Database.Database;
   /** Cached per-row statements — per-call prepare() dominated the compile
@@ -263,7 +270,7 @@ export class SearchIndex {
   }
 
   /** Index or re-index a compiled page */
-  indexPage(page: CompiledPage): void {
+  indexPage(page: PageToIndex): void {
     const { entity_id, entity } = page.envelope;
     const { scope } = page.frontmatter;
 

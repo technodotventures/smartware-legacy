@@ -1,5 +1,6 @@
 // Layer 2 — Compiled wiki types
 
+import type { LLMRefusal } from '../extraction/llm.js';
 import type { ConfidenceBucket, ClaimStatus, EpistemicLabel, EpistemicTag } from '../layer1/types.js';
 
 export interface ExportRule {
@@ -163,6 +164,10 @@ export interface CompileTelemetry {
   llm_synthesis_attempted: number;
   llm_synthesis_failed: number;
   llm_synthesis_skipped_sensitive: number;
+  /** Why the model provider turned requests away. The run did not ask it again. */
+  llm_refusal?: LLMRefusal;
+  /** Observations left uncompiled for a later run (`wait_for_llm`). */
+  llm_waiting?: number;
   /**
    * State-based freshness payload contract (spec §10a): literal
    * unverified / EXTRACTED / FAILED counts over the raw-observation window

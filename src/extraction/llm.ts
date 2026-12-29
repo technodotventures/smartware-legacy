@@ -58,118 +58,114 @@ Each claim: { subject_name, subject_type, predicate, object, scope, validity: { 
 
 type SupportedProvider = Exclude<SmartwareConfig['llm']['provider'], 'none'>;
 
+/** Why a provider turned a request away for a reason that would stop the next one too. */
+export type LLMRefusal = 'credit' | 'credentials' | 'model' | 'rate_limited' | 'unavailable';
+
+/** Holds no provider text, which can quote the content that was sent. */
+export class LLMRequestError extends Error {
+  /** `refusal` is null when the failure may only concern this one text, such as a timeout. */
+  constructor(message: string, readonly refusal: LLMRefusal | null, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'LLMRequestError';
+  }
+}
+
+function errorDetail(body: string): { code: string; text: string } {
+  let value: unknown = body;
+  try { value = JSON.parse(body); } catch { /* Some gateways answer in plain text. */ }
+  const error = value && typeof value === 'object' && 'error' in value ? value.error : value;
+  if (!error || typeof error !== 'object') return { code: '', text: typeof error === 'string' ? error : '' };
+  const { code, type, message } = error as { code?: unknown; type?: unknown; message?: unknown };
+  return { code: [code, type].join(' '), text: [code, type, message].join(' ') };
+}
+
+function refusalOf(status: number, body: string): LLMRefusal | null {
+  const { code, text } = errorDetail(body);
+  if (status === 402) return 'credit';
+  if (status === 401) return 'credentials';
+  if (status === 404) return 'model';
+  if (status === 400 || status === 403 || status === 429) {
+    // A rate limit can suggest adding a payment method. It is still a rate limit.
+    const paced = /rate_limit/.test(code);
+    if (!paced && /credit|quota|billing|insufficient[_ -]funds|spend(?:ing)?[_ -]limit|key limit exceeded/i.test(text)) return 'credit';
+    if (status === 429) return 'rate_limited';
+    // A provider can also use 403 for a text it will not read.
+    if (status === 403) return /moderat|flagged|safety|policy/i.test(text) ? null : 'credentials';
+  }
+  return [502, 503, 504, 529].includes(status) ? 'unavailable' : null;
+}
+
 function requireEnv(name: string, provider: SupportedProvider): string {
   const value = process.env[name]?.trim();
   if (!value) {
-    throw new Error(name + ' is required for the ' + provider + ' provider');
+    throw new LLMRequestError(name + ' is required for the ' + provider + ' provider', 'credentials');
   }
   return value;
 }
 
-async function requestAnthropicText(config: SmartwareConfig, system: string | undefined, prompt: string, maxTokens: number): Promise<string> {
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'anthropic-version': '2023-06-01',
-      'x-api-key': requireEnv('ANTHROPIC_API_KEY', 'anthropic'),
-    },
-    body: JSON.stringify({
-      model: config.llm.model,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error('Anthropic request failed (' + response.status + ')');
+async function requestModel(name: string, url: string, headers: Record<string, string>, body: object): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+    });
+  } catch (error) {
+    // A long text can time out alone. Any other failure means the provider could not be reached.
+    const timedOut = error instanceof Error && error.name === 'TimeoutError';
+    throw new LLMRequestError(name + (timedOut ? ' took too long' : ' could not be reached'), timedOut ? null : 'unavailable', { cause: error });
   }
+  if (!response.ok) {
+    const refusal = refusalOf(response.status, await response.text().catch(() => ''));
+    throw new LLMRequestError(name + ' request failed (' + response.status + ')', refusal);
+  }
+  const data: unknown = await response.json();
+  // OpenRouter can report the model's own refusal inside a successful reply.
+  if (data && typeof data === 'object' && 'error' in data && data.error) {
+    const code = Number((data.error as { code?: unknown }).code);
+    throw new LLMRequestError(name + ' request failed', refusalOf(Number.isInteger(code) ? code : 0, JSON.stringify(data)));
+  }
+  return data;
+}
 
-  const data = await response.json() as {
-    content?: Array<{ type?: string; text?: string }>;
-  };
+async function requestAnthropicText(config: SmartwareConfig, system: string | undefined, prompt: string, maxTokens: number): Promise<string> {
+  const data = await requestModel('Anthropic', 'https://api.anthropic.com/v1/messages', {
+    'anthropic-version': '2023-06-01',
+    'x-api-key': requireEnv('ANTHROPIC_API_KEY', 'anthropic'),
+  }, {
+    model: config.llm.model,
+    max_tokens: maxTokens,
+    system,
+    messages: [{ role: 'user', content: prompt }],
+  }) as { content?: Array<{ type?: string; text?: string }> };
   const text = data.content?.find(item => item.type === 'text')?.text?.trim();
   if (!text) throw new Error('Anthropic returned no text');
   return text;
 }
 
-async function requestOpenAIText(config: SmartwareConfig, system: string | undefined, prompt: string, maxTokens: number): Promise<string> {
-  const headers: Record<string, string> = {
-    authorization: 'Bearer ' + requireEnv('OPENAI_API_KEY', 'openai'),
-    'content-type': 'application/json',
-  };
-  const orgId = process.env['OPENAI_ORG_ID']?.trim();
-  if (orgId) {
-    headers['OpenAI-Organization'] = orgId;
-  }
-
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: config.llm.model,
-      temperature: 0,
-      max_tokens: maxTokens,
-      messages: [
-        ...(system ? [{ role: 'system', content: system }] : []),
-        { role: 'user', content: prompt },
-      ],
-    }),
-    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error('OpenAI request failed (' + response.status + ')');
-  }
-
-  const data = await response.json() as {
-    choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
-  };
+/** OpenAI's chat completions, which OpenRouter speaks as well. */
+async function requestChatText(
+  name: string, url: string, headers: Record<string, string>,
+  config: SmartwareConfig, system: string | undefined, prompt: string, maxTokens: number,
+): Promise<string> {
+  const data = await requestModel(name, url, headers, {
+    model: config.llm.model,
+    temperature: 0,
+    max_tokens: maxTokens,
+    messages: [
+      ...(system ? [{ role: 'system', content: system }] : []),
+      { role: 'user', content: prompt },
+    ],
+  }) as { choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }> };
   const content = data.choices?.[0]?.message?.content;
   const text = typeof content === 'string'
     ? content.trim()
     : Array.isArray(content)
       ? content.map(part => typeof part.text === 'string' ? part.text : '').join('').trim()
       : '';
-  if (!text) throw new Error('OpenAI returned no text');
-  return text;
-}
-
-// OpenRouter speaks the OpenAI chat-completions API — same request/response
-// shape, different base URL and key. Reuse the OpenAI parsing.
-async function requestOpenRouterText(config: SmartwareConfig, system: string | undefined, prompt: string, maxTokens: number): Promise<string> {
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      authorization: 'Bearer ' + requireEnv('OPENROUTER_API_KEY', 'openrouter'),
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: config.llm.model,
-      temperature: 0,
-      max_tokens: maxTokens,
-      messages: [
-        ...(system ? [{ role: 'system', content: system }] : []),
-        { role: 'user', content: prompt },
-      ],
-    }),
-    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    throw new Error('OpenRouter request failed (' + response.status + ')');
-  }
-  const data = await response.json() as {
-    choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
-  };
-  const content = data.choices?.[0]?.message?.content;
-  const text = typeof content === 'string'
-    ? content.trim()
-    : Array.isArray(content)
-      ? content.map(part => typeof part.text === 'string' ? part.text : '').join('').trim()
-      : '';
-  if (!text) throw new Error('OpenRouter returned no text');
+  if (!text) throw new Error(name + ' returned no text');
   return text;
 }
 
@@ -181,10 +177,16 @@ async function requestLLMText(config: SmartwareConfig, options: { system?: strin
     return requestAnthropicText(config, options.system, options.prompt, options.maxTokens);
   }
   if (config.llm.provider === 'openai') {
-    return requestOpenAIText(config, options.system, options.prompt, options.maxTokens);
+    const organisation = process.env['OPENAI_ORG_ID']?.trim();
+    return requestChatText('OpenAI', 'https://api.openai.com/v1/chat/completions', {
+      authorization: 'Bearer ' + requireEnv('OPENAI_API_KEY', 'openai'),
+      ...(organisation ? { 'OpenAI-Organization': organisation } : {}),
+    }, config, options.system, options.prompt, options.maxTokens);
   }
   if (config.llm.provider === 'openrouter') {
-    return requestOpenRouterText(config, options.system, options.prompt, options.maxTokens);
+    return requestChatText('OpenRouter', 'https://openrouter.ai/api/v1/chat/completions', {
+      authorization: 'Bearer ' + requireEnv('OPENROUTER_API_KEY', 'openrouter'),
+    }, config, options.system, options.prompt, options.maxTokens);
   }
   throw new Error('Unsupported llm provider: ' + config.llm.provider);
 }

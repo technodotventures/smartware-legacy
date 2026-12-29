@@ -96,7 +96,9 @@ describe('private-by-default reflection', () => {
     const config = core.getConfig();
     config.llm = { provider: 'openai', model: 'test-model' };
     saveConfig(config.data_dir, config);
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('provider unavailable'));
+    // Without a key the request would stop before it reaches the provider.
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const fetched = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('provider unavailable'));
 
     await core.observe({
       actor: { type: 'person', id: 'user:owner', display_name: 'Owner' },
@@ -114,9 +116,12 @@ describe('private-by-default reflection', () => {
     expect(reflected.telemetry).toMatchObject({
       llm_extraction_attempted: 1,
       llm_extraction_failed: 1,
-      llm_synthesis_attempted: 1,
-      llm_synthesis_failed: 1,
+      llm_refusal: 'unavailable',
+      // The provider could not be reached a moment ago, so the pages do not ask it again.
+      llm_synthesis_attempted: 0,
+      llm_synthesis_failed: 0,
     });
+    expect(fetched).toHaveBeenCalledTimes(1);
   });
 });
 
