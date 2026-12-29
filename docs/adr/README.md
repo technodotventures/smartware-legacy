@@ -113,6 +113,7 @@ claims live on their whole stack. Snapshot: 2026-09-15 ~13:30Z.
 | 0021 | coffee-reference-adapter | `wt/t_9740ae98` (PR #14) +2 branches | refiled from `0010` before merge |
 | 0022 | coffee-company-brain-acceptance-gate | `wt/t_9740ae98` (PR #14) +1 branch | refiled from `0011` before merge |
 | 0023 | which-schema-covers-the-l0-record-and-the-l2-page-frontmatter | `wip/smarty/canonical-schema-boundary` (`t_0920aa1d`) | refiled from `0013` before merge |
+| 0024 | page-history-in-git-is-optional | `release/0.8.4` | |
 
 > **The `0012` arbitration (`t_201cdca8`).** Three unmerged lanes minted
 > `docs/adr/0012-*.md` independently on 2026-09-15 (11:21–11:33Z). Before any of

@@ -22,6 +22,10 @@ links: [claims]
 - [x] Preserve the evidence chain across overlapping saves with operation IDs {#concurrent-observe}
   by: codex
   from: agent
+- [x] Replace files safely while a Windows scanner holds them {#evidence-windows-rename}
+  tech: src/storage/private-fs.ts (renameWithRetry)
+  by: claude
+  from: agent
 - [x] Append-only observation log with a SHA-256 integrity chain {#evidence-log}
   tech: src/layer0/log.ts + integrity.ts
 - [x] Observation intake is idempotent and strips secrets {#evidence-intake}
@@ -76,6 +80,10 @@ needs: [recall]
 tech: L2 compiled Markdown: frontmatter, manifest, git-backed pages and the write boundary
 files: [src/layer2/**, src/render/**]
 needs: [claims]
+- [x] Compile and read pages on a computer without Git {#pages-history-optional}
+  tech: src/layer2/git.ts (ADR-0024)
+  by: claude
+  from: agent
 - [x] Compile claims into Markdown pages with frontmatter {#pages-compile}
   tech: src/layer2/compiler.ts + frontmatter.ts
 - [x] Track the compiled set in a manifest {#pages-manifest}
@@ -135,6 +143,7 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-29: Page history in Git is optional (ADR-0024). Smartware 0.8.4 keeps the 0.8 wire and storage formats: new reads and options are additive, and defaults stay as they were.
 - 2026-12-28: Keep extraction retries local and owner initiated. Retry only a live failed observation in the requested scope using the existing worker, receipt and freshness rules.
 - 2026-12-28: Keep the maintenance release compatible with existing 0.8 data. Changes to search, extraction and read filters must preserve existing wire and storage formats.
 - 2026-09-17: First PLAN.md backfill (Optimus, for the agenttrail board). Every ticked task cites the file or ADR that proves it; where code and prose disagreed, the code won. Six lanes were in flight when this map was drawn and carry their owning lane in a by: line: retention op ids (smarty), L1 replay ids (tech-head), frontmatter write residuals (neo), storage fencing residuals (neo), ops enum symmetry (neo), host lane identity (later merged into the ADR refile below). The ADR renames staged in this tree (0005→0019, 0008→0020, 0010→0021, 0011→0022, 0013→0023) are unlanded; the refile task tracks them. Left unchecked where evidence was not at hand; the fleet should extend the component notes as those lanes land.

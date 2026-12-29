@@ -166,7 +166,7 @@ export async function compile(
 
   // ── Stage 5: COMPILE ────────────────────────────────────────────────────
   const stageCompileStart = Date.now();
-  await ensureGitRepo(wikiDir);
+  const keepsHistory = await ensureGitRepo(wikiDir);
   // PR-6 / A5: ensure the spec-shaped category directories exist before
   // writing pages. Safe to call every compile (idempotent).
   ensureCategoryDirs(wikiDir);
@@ -348,7 +348,7 @@ export async function compile(
   // Git commit
   const stageVerifyStart = Date.now();
   let gitSha: string | undefined;
-  if (pages.length > 0) {
+  if (keepsHistory && pages.length > 0) {
     const msg = buildCommitMessage('wiki', pages.length, audit.reduce((s, a) => s + a.claims_contested, 0));
     const commit = await commitWikiChanges(wikiDir, msg, changedFiles);
     gitSha = commit?.sha;
