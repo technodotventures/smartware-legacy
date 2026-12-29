@@ -284,6 +284,8 @@ export interface SmartwareObservationSearchResult {
   status: string;
   /** State-based raw-freshness label: unverified | EXTRACTED | FAILED (spec §10a). */
   freshness: ObservationFreshness;
+  /** With `match: 'any'`, the `searchQueryWords` of the query that this note contains. */
+  matched_terms?: string[];
 }
 
 export interface SmartwareObservationEvidence extends SmartwareActivityEvent {
@@ -1164,6 +1166,8 @@ export class SmartwareCore {
     temporalRange?: { from: string; to: string };
     /** Restrict to these state-based freshness labels (spec §10a). */
     freshness?: ObservationFreshness[];
+    /** 'any' accepts notes with some of the words, those with the most words first. Default 'all'. */
+    match?: 'all' | 'any';
   }): SmartwareObservationSearchResult[] {
     const config = this.getConfig();
     requireGrant(params.actor.id, 'read', params.scope, config);
@@ -1187,6 +1191,7 @@ export class SmartwareCore {
         includeSensitive,
         temporalRange: params.temporalRange,
         freshness: params.freshness,
+        match: params.match,
       },
     );
 
@@ -1201,18 +1206,16 @@ export class SmartwareCore {
         actor_id: hit.actor_id,
         observed_at: hit.observed_at,
         captured_at: hit.captured_at,
-        snippet: makeObservationSnippet(hit.content, terms),
+        snippet: makeObservationSnippet(hit.content, hit.matched_terms ?? terms),
         source_app: hit.source_app,
         source_id: hit.source_id,
         source_ref: hit.source_ref,
         status: hit.status,
         freshness: hit.freshness,
+        ...(hit.matched_terms && { matched_terms: hit.matched_terms }),
       });
     }
-
-    return results
-      .sort((a, b) => b.observed_at.localeCompare(a.observed_at))
-      .slice(0, params.limit ?? 10);
+    return results;
   }
 
   /**
@@ -2002,7 +2005,7 @@ async function initialiseDataDir(dataDir: string, ownerId?: string): Promise<Sma
 export { readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
 export { detectSecrets } from './layer0/secrets.js';
 export { DEFAULT_COMPILE_BATCH_LIMIT } from './compile_queue/index.js';
-export { searchQueryTerms } from './layer3/search.js';
+export { searchQueryTerms, searchQueryWords } from './layer3/search.js';
 export * from './config.js';
 export * from './layer0/types.js';
 // Selective re-export of layer1 types to avoid the ClaimTimeState /

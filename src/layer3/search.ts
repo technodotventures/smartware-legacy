@@ -11,6 +11,7 @@ import { ensurePrivateDirectory, ensurePrivateFile } from '../storage/private-fs
 import { readAll } from '../layer0/log.js';
 import type { Observation } from '../layer0/types.js';
 import type { Layer0Index } from '../layer0/index.js';
+import { contentWords, spacedWords } from './words.js';
 
 const FTS_SCHEMA = `
 CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(
@@ -121,6 +122,8 @@ export interface ObservationSearchResult {
   rank: number;
   /** Content body text used for the index entry (stringified if structured). */
   content: string;
+  /** The words of the query that this note contains. Set only by `match: 'any'`. */
+  matched_terms?: string[];
 }
 
 export interface ObservationSearchOptions {
@@ -129,6 +132,11 @@ export interface ObservationSearchOptions {
   temporalRange?: { from: string; to: string };
   /** Only rows with these freshness labels. Omitted = all (no winnowing). */
   freshness?: ObservationFreshness[];
+  /**
+   * 'all' (default) finds notes with every word of the query, newest first. 'any' finds notes with
+   * at least one of its `searchQueryWords`: the most words first, then the newest.
+   */
+  match?: 'all' | 'any';
 }
 
 /** Row shape accepted by SearchIndex.indexObservation. */
@@ -175,6 +183,33 @@ export function observationToIndexRow(
     status: opts.status ?? obs.status,
     freshness: opts.freshness ?? 'unverified',
     content: body,
+  };
+}
+
+const SELECT_OBSERVATION = `
+  SELECT o.obs_id, o.type, o.scope, o.actor_id, o.observed_at, o.captured_at,
+         o.source_app, o.source_id, o.source_ref, o.sensitive, o.status,
+         COALESCE(m.freshness, 'unverified') as freshness, o.content, o.rank
+  FROM observation_search_index o
+  LEFT JOIN observation_meta m ON m.obs_id = o.obs_id
+`;
+
+function observationFromRow(row: Record<string, unknown>): ObservationSearchResult {
+  return {
+    obs_id: row.obs_id as string,
+    type: row.type as string,
+    scope: row.scope as string,
+    actor_id: row.actor_id as string,
+    observed_at: row.observed_at as string,
+    captured_at: row.captured_at as string,
+    source_app: row.source_app as string,
+    source_id: row.source_id as string | null,
+    source_ref: (row.source_ref as string | null) ?? null,
+    sensitive: Boolean(row.sensitive),
+    status: row.status as string,
+    freshness: row.freshness as ObservationFreshness,
+    rank: row.rank === null || row.rank === undefined ? 0 : Math.abs(row.rank as number),
+    content: row.content as string,
   };
 }
 
@@ -540,6 +575,10 @@ export class SearchIndex {
       params.push(...options.freshness);
     }
 
+    if (options.match === 'any' && terms.length > 0) {
+      return this.searchObservationWords(searchQueryWords(query), clauses, params, limit);
+    }
+
     // FTS5 implicit-AND on the sanitised term list — a bare punctuation-only
     // query has no tokens and must not error; a null MATCH clause means a pure
     // temporal/scope scan (blank query + temporal range is a valid legacy
@@ -553,11 +592,7 @@ export class SearchIndex {
     let rows: Array<Record<string, unknown>>;
     try {
       rows = this.db.prepare(`
-        SELECT o.obs_id, o.type, o.scope, o.actor_id, o.observed_at, o.captured_at,
-               o.source_app, o.source_id, o.source_ref, o.sensitive, o.status,
-               COALESCE(m.freshness, 'unverified') as freshness, o.content, o.rank
-        FROM observation_search_index o
-        LEFT JOIN observation_meta m ON m.obs_id = o.obs_id
+        ${SELECT_OBSERVATION}
         WHERE ${where}
         ORDER BY o.observed_at DESC
         LIMIT ?
@@ -566,22 +601,37 @@ export class SearchIndex {
       return [];
     }
 
-    return rows.map(row => ({
-      obs_id: row.obs_id as string,
-      type: row.type as string,
-      scope: row.scope as string,
-      actor_id: row.actor_id as string,
-      observed_at: row.observed_at as string,
-      captured_at: row.captured_at as string,
-      source_app: row.source_app as string,
-      source_id: row.source_id as string | null,
-      source_ref: (row.source_ref as string | null) ?? null,
-      sensitive: Boolean(row.sensitive),
-      status: row.status as string,
-      freshness: row.freshness as ObservationFreshness,
-      rank: row.rank === null || row.rank === undefined ? 0 : Math.abs(row.rank as number),
-      content: row.content as string,
-    }));
+    return rows.map(observationFromRow);
+  }
+
+  private searchObservationWords(
+    words: string[],
+    clauses: string[],
+    params: Array<string | number>,
+    limit: number,
+  ): ObservationSearchResult[] {
+    const find = this.db.prepare(`
+      SELECT o.rowid as id, o.observed_at
+      FROM observation_search_index o
+      LEFT JOIN observation_meta m ON m.obs_id = o.obs_id
+      WHERE observation_search_index MATCH ? AND ${clauses.join(' AND ')}
+    `);
+    const notes = new Map<number, { observedAt: string; words: string[] }>();
+    for (const word of words) {
+      for (const row of find.all(quotedTerm(word), ...params) as Array<{ id: number; observed_at: string }>) {
+        const note = notes.get(row.id);
+        if (note) note.words.push(word);
+        else notes.set(row.id, { observedAt: row.observed_at, words: [word] });
+      }
+    }
+    const read = this.db.prepare(`${SELECT_OBSERVATION} WHERE o.rowid = ?`);
+    return [...notes]
+      .sort(([, a], [, b]) => b.words.length - a.words.length || b.observedAt.localeCompare(a.observedAt))
+      .slice(0, limit)
+      .map(([id, note]) => ({
+        ...observationFromRow(read.get(id) as Record<string, unknown>),
+        matched_terms: note.words,
+      }));
   }
 
   /** Count indexed raw observations. */
@@ -875,7 +925,7 @@ function grams(chars: string[], size: number): string {
 }
 
 function supplementalTerms(text: string): string {
-  if (!CJK.test(text)) return '';
+  if (!CJK.test(text)) return spacedWords(text);
   const parts = [splitScripts(text)];
   for (const [run] of text.matchAll(CJK_RUN)) {
     const chars = Array.from(run);
@@ -883,6 +933,7 @@ function supplementalTerms(text: string): string {
       parts.push(grams(chars, size));
     }
   }
+  parts.push(spacedWords(text));
   return parts.join(' ');
 }
 
@@ -891,9 +942,14 @@ function searchable(text: string): string {
   return extra ? text + '\n' + extra : text;
 }
 
+// Korean writes particles onto the noun, so a Korean word also matches as the start of a longer one.
+// One syllable starts too many unrelated words.
+const HANGUL_WORD = /^\p{Script=Hangul}{2,}$/u;
+
 function quotedTerm(term: string): string {
   const chars = CJK.test(term) ? Array.from(term) : null;
-  return '"' + (chars && chars.length > 3 ? grams(chars, 3) : term) + '"';
+  const quoted = '"' + (chars && chars.length > 3 ? grams(chars, 3) : term) + '"';
+  return HANGUL_WORD.test(term) ? quoted + ' *' : quoted;
 }
 
 /**
@@ -955,8 +1011,16 @@ export function searchQueryTerms(query: string): string[] {
   return meaningful.length > 0 ? meaningful : words;
 }
 
+/**
+ * The words that searches accepting some of a query look for: `searchQueryTerms`, with Chinese,
+ * Japanese, Thai and Korean questions reduced to the words a saved note would share with them.
+ */
+export function searchQueryWords(query: string): string[] {
+  return contentWords(searchQueryTerms(query));
+}
+
 function sanitiseFTSQuery(query: string): string {
-  const tokens = searchQueryTerms(query);
+  const tokens = searchQueryWords(query);
   if (tokens.length === 0) return '""';
   return tokens.map(quotedTerm).join(' OR ');
 }

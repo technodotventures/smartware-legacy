@@ -61,6 +61,14 @@ needs: [evidence]
 tech: L3 retrieval: policy-first filtering, hybrid search with reciprocal-rank fusion, freshness-bound semantic partitions
 files: [src/layer3/**, benchmarks/**, src/evaluation/**]
 needs: [claims]
+- [x] Search saved notes for any word of a question, and say which words matched {#recall-any-word}
+  tech: src/layer3/search.ts (match: 'any')
+  by: claude
+  from: agent
+- [x] Answer natural questions in Chinese, Japanese, Thai and Korean {#recall-questions}
+  tech: src/layer3/words.ts
+  by: claude
+  from: agent
 - [x] Find notes and facts written in other scripts {#recall-unicode}
   by: codex
   from: agent
