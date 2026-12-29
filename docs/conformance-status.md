@@ -26,8 +26,32 @@ Specification v1.6.16 conformance.
 
 ## Release identity
 
-- The package version is **0.8.3**; `package.json` and `src/version.ts` are kept
+- The package version is **0.8.4**; `package.json` and `src/version.ts` are kept
   in sync and are the single source of truth for the version string.
+- 0.8.4 changes no wire or storage format. Defaults stay as they were, and
+  every addition below is for embedded hosts:
+  - Git is optional ([ADR-0024](adr/0024-page-history-in-git-is-optional.md)).
+    Without it, only the version history of the compiled pages is missing.
+  - On Windows, replacing a file that a scanner holds open is retried for up
+    to 770 ms, and tombstone pages are labelled correctly in recovery reports.
+  - `readObservationEvidence` parses one record instead of the whole log.
+    `readEvidenceLog({ actor, scopes?, after_sequence? })` gives the owner
+    every record with its `effective_status`, including tombstones,
+    redactions and corrections. Erased records are left out.
+  - `searchObservations` accepts `match: 'any'`: notes with some of the words,
+    those with the most words first, each with its `matched_terms`. The
+    default still needs every word. `searchQueryWords` returns the words used.
+  - Questions in Chinese, Japanese, Thai and Korean are split into words for
+    `match: 'any'` and for claim and page search. A Korean word also matches
+    with a particle attached, and Thai words match inside a sentence. This
+    applies to the default search too, so it can return more notes than before.
+  - Deterministic extraction no longer uses a scope name as the subject of a
+    fact. Only `client:` and `project:` scopes, which are named after their
+    subject, still supply one. Facts that are already stored do not change.
+  - `updateGrant({ actor, grant_id, ... })` changes a grant under the same id
+    and records one `consent_change`. `grant`, `revoke` and `updateGrant` now
+    refresh `agents/registry.md`.
+  - `pageCitedClaimIds` is exported.
 - 0.8.3 adds `retryFailedObservation({ actor, observation_id, scope })` for
   embedded hosts. The owner can retry a failed extraction using local rules.
   Only live, visible evidence in the specified scope is eligible. A retry

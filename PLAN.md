@@ -146,6 +146,9 @@ links: [governance]
 tech: evidence-gated activation, conformance, and the substrate journal/status loop
 files: [benchmarks/**, scripts/substrate-*.mjs, docs/conformance-status.md, docs/journal/**, docs/substrate.json]
 links: [claims, recall, governance]
+- [x] Prepare maintenance release 0.8.4 {#release-084}
+  by: claude
+  from: agent
 - [x] Verify maintenance release 0.8.3 {#release-083}
   by: codex
   from: agent
