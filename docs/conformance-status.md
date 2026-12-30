@@ -38,6 +38,9 @@ Specification v1.6.16 conformance.
     `readEvidenceLog({ actor, scopes?, after_sequence? })` gives the owner
     every record with its `effective_status`, including tombstones,
     redactions and corrections. Erased records are left out.
+  - Keys of OpenAI projects, OpenRouter and Slack, more GitHub tokens and every
+    kind of PEM private key are refused as secrets. Prose such as "send Bearer
+    tokens in the header" is no longer taken for one.
   - `searchObservations` accepts `match: 'any'`: notes with some of the words,
     those with the most words first, each with its `matched_terms`. The
     default still needs every word. `searchQueryWords` returns the words used.

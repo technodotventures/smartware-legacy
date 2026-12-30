@@ -178,6 +178,7 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-31: The secret check knows the current key formats, and a bearer token needs 16 characters with a digit. The check refuses a note, so a word after "Bearer" must not be enough.
 - 2026-12-30: A host tells a run about a refusal it already knows, instead of the engine remembering one. The host learns first when an account works again, and the queue file keeps its format.
 - 2026-12-29: Page history in Git is optional (ADR-0024). Smartware 0.8.4 keeps the 0.8 wire and storage formats: new reads and options are additive, and defaults stay as they were.
 - 2026-12-28: Keep extraction retries local and owner initiated. Retry only a live failed observation in the requested scope using the existing worker, receipt and freshness rules.
