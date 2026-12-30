@@ -16,7 +16,7 @@
 
 ## Declared (human-owned; the only non-derived block)
 
-> ⚠️ **STALE** — declared 109 days ago (limit 21d). Re-validate `docs/substrate.json` before trusting the lines below.
+> ⚠️ **STALE** — declared 110 days ago (limit 21d). Re-validate `docs/substrate.json` before trusting the lines below.
 
 - **Mission:** One memory for every app and agent: an open, user-owned memory protocol with provenance, bitemporal truth, policy-first retrieval, and deterministic fallback. Reference implementation in TypeScript, local-first, SQLite + JSONL + compiled Markdown.
 - **Phase:** 0.7.0 release cut on release/coffee-v050-surface (PR #3, open, pending human merge). Retention + consolidation landed via #4, closing the ADR-0001 / ADR-0002 archive loop. feature/retention-expiry carries 6 further commits (owner sign-off freezing Tier-1 invariants, HQ competitive corpus entry) awaiting their own PR.
@@ -81,7 +81,7 @@
 
 ## Health
 
-- ⚠️ declared block is STALE (109d old, limit 21d)
+- ⚠️ declared block is STALE (110d old, limit 21d)
 - ⚠️ kanban board not reachable — board database not found at /opt/data/kanban/boards/smartware/kanban.db
 
 ## Canonical index
