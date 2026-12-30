@@ -20,7 +20,7 @@ const PATTERNS: Array<{ name: string; pattern: RegExp }> = [
   // A token has a digit. "Send Bearer tokens in the header" does not hold one.
   { name: 'bearer_token', pattern: /Bearer\s+(?=[A-Za-z_\-.~+/]*\d)[A-Za-z0-9_\-.~+/]{16,}=*/g },
   { name: 'private_key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY/g },
-  { name: 'password_in_url', pattern: /(?:https?:\/\/)[^:@\s]+:[^@\s]+@/g },
+  { name: 'password_in_url', pattern: /https?:\/\/[^:@\s]{1,256}:[^@\s]{1,1024}@/g },
   { name: 'generic_api_key', pattern: /(?:api[_-]?key|apikey|api[_-]?secret)\s*[:=]\s*['""]?[A-Za-z0-9_\-]{16,}['""]?/gi },
   { name: 'generic_token', pattern: /(?:access[_-]?token|auth[_-]?token|secret[_-]?token)\s*[:=]\s*['""]?[A-Za-z0-9_\-]{16,}['""]?/gi },
 ];

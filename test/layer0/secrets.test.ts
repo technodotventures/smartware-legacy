@@ -22,4 +22,13 @@ describe('detectSecrets', () => {
       expect(detectSecrets(text)).toEqual({ detected: false });
     }
   });
+
+  it('stays fast on long text', () => {
+    const started = performance.now();
+    for (const part of ['https://a', 'https://a:', 'Bearer ', 'Bearer a', 'sk-', 'sk-proj-', 'api_key', '-----BEGIN ', 'token: ']) {
+      detectSecrets(part.repeat(Math.ceil(400_000 / part.length)));
+    }
+    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(detectSecrets('https://user:pass@example.com')).toMatchObject({ detected: true, type: 'password_in_url' });
+  });
 });
