@@ -48,6 +48,8 @@ Specification v1.6.16 conformance.
   - Deterministic extraction no longer uses a scope name as the subject of a
     fact. Only `client:` and `project:` scopes, which are named after their
     subject, still supply one. Facts that are already stored do not change.
+  - A decision that ends in a day, such as "Schedule the review for Tuesday",
+    no longer becomes a fact about a project called Tuesday.
   - A model provider that turns requests away (no credit, a refused key, a
     missing model, no connection) is asked once per run instead of once per
     note and page. `drainCompileQueue` and `compile` say why in `llm_refusal`,

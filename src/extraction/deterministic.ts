@@ -243,7 +243,9 @@ export function extractDeterministic(
       const decision = match[1]!.trim();
       if (decision.length < 8 || decision.length > 150) continue;
 
-      const project = /\bfor\s+([A-Z][\w-]*(?:\s+[A-Z][\w-]*){0,4})$/.exec(decision)?.[1];
+      const named = /\bfor\s+([A-Z][\w-]*(?:\s+[A-Z][\w-]*){0,4})$/.exec(decision)?.[1];
+      // "Schedule the review for Tuesday" is about the review, and Tuesday is no project.
+      const project = named && !isDate(named) ? named : undefined;
       const actor = /(?:^|[.!?\n])\s*((?:[A-Z][\w-]*\s*){1,4})\s*$/.exec(content.slice(Math.max(0, match.index! - 80), match.index))?.[1]?.trim();
       const subject = project ?? (actor && !/^(?:I|We)$/i.test(actor) ? actor : knownSubject || 'Decision');
       addClaim({
@@ -336,6 +338,16 @@ const STOP_WORDS = new Set([
   'join', 'send', 'get', 'put', 'post', 'run', 'start', 'stop', 'end',
   'open', 'close', 'read', 'write', 'check', 'test', 'add', 'remove',
 ]);
+
+const DATE_WORDS = new Set([
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+  'today', 'tonight', 'tomorrow', 'morning', 'afternoon', 'evening', 'next', 'week', 'month', 'year',
+]);
+
+function isDate(name: string): boolean {
+  return name.toLowerCase().split(/\s+/).every(word => DATE_WORDS.has(word));
+}
 
 function isStopWord(name: string): boolean {
   return STOP_WORDS.has(name.toLowerCase());
