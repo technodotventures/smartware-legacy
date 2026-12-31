@@ -52,7 +52,7 @@ function firstHeading(path) {
 }
 function field(path, label) {
   try {
-    const re = new RegExp("^\\*\\*" + label + ":\\*\\*\\s*(.+)$", "m");
+    const re = new RegExp("^(?:- )?\\*\\*" + label + ":\\*\\*\\s*(.+)$", "m");
     const m = readFileSync(path, "utf8").match(re);
     return m ? m[1].trim() : "";
   } catch { return ""; }

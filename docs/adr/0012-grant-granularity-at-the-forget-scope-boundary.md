@@ -3,7 +3,7 @@
 - **Date:** 2026-09-15
 - **Status:** Accepted
 - **Deciders:** tech-head (substrate/decision lane) — card `t_f2b584dc`, confirming
-  the finding recorded by ADR-0011 §6 (`grant-row-revocation`) from the gate run
+  the finding recorded by ADR-0022 §6 (`grant-row-revocation`) from the gate run
   card `t_9740ae98`
 - **Supersedes:** — (amends the Coffee tenant binding in spec §10b.1/§10b.2; the
   protocol surface is untouched)
@@ -27,7 +27,7 @@ about. Multi-client staff are the normal case in the Coffee tenant model — the
 client churn (offboarding, erasure, DSR) is routine. So offboarding **one** client
 silently removes a colleague's access to a **different** client's memory.
 
-Measured by the ADR-0011 gate (the revocations themselves land in checks 6a
+Measured by the ADR-0022 gate (the revocations themselves land in checks 6a
 offboarding and 6c erasure; the cost to a **second** client is measured in 6n; staff
 provisioned at `scripts/coffee-company-brain-fixture.mjs` line 151): ember-group
 staff `user:sam` held `[client:meridian#1, client:arcadia#1]` in one row; erasing

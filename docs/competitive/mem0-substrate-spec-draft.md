@@ -1,6 +1,6 @@
 # Smartware Company-Brain Substrate Specification
 
-**Status:** v0.15 NORMATIVE · 2026-09-15 · G0 verdict + compile-latency evidence baked in (§11); Coffee tenant config shape bound (§10b) incl. grant granularity at the FORGET.SCOPE boundary (ADR-0012); client-scope flows + provenance-rendering contract bound (§10c/§10d), F1 export surface SHIPPED (G3.1); all §9 decisions closed; supersedes DRAFT (v0.3–v0.6)
+**Status:** v0.18 NORMATIVE · 2026-09-15 · G0 verdict + compile-latency evidence baked in (§11); Coffee tenant config shape bound (§10b) incl. grant granularity at the FORGET.SCOPE boundary (ADR-0012); client-scope flows + provenance-rendering contract bound (§10c/§10d), F1 export surface SHIPPED (G3.1); all §9 decisions closed; supersedes DRAFT (v0.3–v0.6)
 **Companion:** `mem0-gap-analysis.md` (this doc is the design contract; that doc is the analysis).
 **Product frame:** Coffee — end-to-end SaaS for small service businesses. The mem0-compat surface (§2–§8) is optional ecosystem reach; the Coffee tenant model (§10) is the primary product frame.
 **Binding decisions — all CLOSED 2026-08-29:** provenance-at-query-time (spike, §7); client-scope erasure semantics (§10); Coffee client-scope flows - export/erasure/offboarding/return/attribution (§10c); provenance-rendering contract (§10d); `add` compile-default (§9.1); FORGET.SCOPE versioning (§9.2); MCP namespace / CLI scope / adapter hosting (§9.3–9.5). G0 spike evidence: §11.

@@ -13,7 +13,7 @@ code calls and the contract you must satisfy.
 | Adapter implementation | [`examples/coffee-adapter/adapter.mjs`](../../examples/coffee-adapter/adapter.mjs) |
 | Provisioning template | [`examples/coffee-adapter/config.template.json`](../../examples/coffee-adapter/config.template.json) |
 | Executable proof | [`scripts/coffee-adapter-smoke.mjs`](../../scripts/coffee-adapter-smoke.mjs) — `npm run verify:coffee-adapter` |
-| Acceptance gate (packaged artifact) | [`scripts/coffee-company-brain-fixture.mjs`](../../scripts/coffee-company-brain-fixture.mjs) + [`scripts/coffee-company-brain-gate.mjs`](../../scripts/coffee-company-brain-gate.mjs) — `npm run verify:coffee-gate` (ADR-0011) |
+| Acceptance gate (packaged artifact) | [`scripts/coffee-company-brain-fixture.mjs`](../../scripts/coffee-company-brain-fixture.mjs) + [`scripts/coffee-company-brain-gate.mjs`](../../scripts/coffee-company-brain-gate.mjs) — `npm run verify:coffee-gate` (ADR-0022) |
 | Resilient host patterns it productizes | [saas-integration.md §1h](saas-integration.md) (lease, guard, fence, app-store outage) |
 | Fence semantics it relies on | [ADR-0007](../adr/0007-fencing-token-at-the-mutation-boundary.md) |
 | Health surface it embeds | [observability.md](observability.md), ADR-0008 |
@@ -392,7 +392,7 @@ refused by the guard (nothing written) and, in the race the guard cannot cover,
 by the brain fence before any canonical artifact; two businesses never share a
 key; export is scope-exclusive; health carries no tenant content.
 
-### The acceptance gate — the packaged artifact, six businesses (ADR-0011)
+### The acceptance gate — the packaged artifact, six businesses (ADR-0022)
 
 `npm run verify:coffee-gate` packs the build, `npm install`s the tarball into a
 scratch app, copies this adapter — and the second-process reader the fixture
