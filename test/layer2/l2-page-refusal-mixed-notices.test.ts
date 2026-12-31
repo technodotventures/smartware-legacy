@@ -71,7 +71,7 @@ const MIXED_NOTICE_BLOCKS: Array<{ label: string; block: string; parsed: unknown
   {
     label: 'a `|-` item',
     block: 'notices:\n  - type: staleness\n    message: x\n  - |-\n    text\n',
-    parsed: [{ type: 'staleness', message: 'x' }, '|-'],
+    parsed: [{ type: 'staleness', message: 'x' }, 'text'],
   },
   {
     label: 'a nested sequence',
