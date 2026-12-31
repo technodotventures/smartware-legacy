@@ -395,6 +395,23 @@ export class ClaimStore {
     this.db.prepare('UPDATE entities SET type = ? WHERE id = ?').run(type, id);
   }
 
+  /** Names that claims were recorded with, where the entity they are filed under has another name. */
+  listRenamedSubjects(): Array<{ entity: Entity; name: string }> {
+    const rows = this.stmt(`
+      SELECT DISTINCT e.*, c.subject_name AS claim_name
+      FROM claims c JOIN entities e ON e.id = c.subject_id
+      WHERE c.subject_name <> e.canonical_name
+      ORDER BY e.id, c.subject_name
+    `).all() as Record<string, unknown>[];
+    return rows.map(row => ({ entity: this.rowToEntity(row), name: row['claim_name'] as string }));
+  }
+
+  /** Refile the claims recorded as `name`. The claim log holds names, not entity ids, so it does not change. */
+  moveClaims(fromEntityId: string, name: string, toEntityId: string): number {
+    return this.stmt('UPDATE claims SET subject_id = ? WHERE subject_id = ? AND subject_name = ?')
+      .run(toEntityId, fromEntityId, name).changes;
+  }
+
   private rowToEntity(row: Record<string, unknown>): Entity {
     return {
       id: row['id'] as string,

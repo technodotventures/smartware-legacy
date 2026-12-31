@@ -58,6 +58,7 @@ import { ScopeRegistry } from './scopes/registry.js';
 import { writeManifest, countWikiPages } from './layer2/manifest.js';
 import { ensureGitRepo } from './layer2/git.js';
 import { replayCatchUp } from './layer1/replay.js';
+import { separateWrongMerges } from './layer1/entities.js';
 import { iterAllClaimVersions, type ClaimVersionRecord } from './layer1/jsonl.js';
 import { EvidenceReader, readOne } from './layer0/log.js';
 import type { Actor, EffectiveStatus, Observation } from './layer0/types.js';
@@ -488,12 +489,12 @@ export class SmartwareCore {
     layer0.catchUp(core.evidenceDir);
     if (recovery.pendingOperations.length === 0) {
       await replayCatchUp(core.evidenceDir, store, layer0);
+      separateWrongMerges(store);
     }
     // Backfill derived search structures on upgrade/open. Older databases do
     // not have the claim-granular FTS table until this version creates it.
     // Fallback page rows keyed by claim id can outlive their last entity.
-    if (core.purgeRetiredSearch) searchIndex.getDB().exec('DELETE FROM search_index');
-    syncSearchFromClaims(store, searchIndex);
+    syncSearchFromClaims(store, searchIndex, undefined, core.purgeRetiredSearch);
     // Backfill the raw-observation FTS window (spec §10a). Regenerable from
     // the evidence JSONL; terminal-state observations are excluded here so a
     // wipe-and-rebuild equals the live index (rebuild-equivalence contract).
