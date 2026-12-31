@@ -26,8 +26,15 @@ Specification v1.6.16 conformance.
 
 ## Release identity
 
-- The package version is **0.8.4**; `package.json` and `src/version.ts` are kept
+- The package version is **0.8.5**. The files `package.json` and `src/version.ts` are kept
   in sync and are the single source of truth for the version string.
+- 0.8.5 enables secure deletion in the page, claim and observation search
+  indexes. Opening old indexes rebuilds their postings and compacts SQLite
+  once. FTS5 requires SQLite 3.42 or newer after a secure deletion.
+  Hosts can set `purgeRetiredSearch: true` at open to remove rows that would
+  otherwise count as filtered hits until the next rebuild. Evidence and
+  claim history remain unchanged. Owner reads after a sequence can resume
+  from the last read position within each day.
 - 0.8.4 changes no wire or storage format. Defaults stay as they were, and
   every addition below is for embedded hosts:
   - Git is optional ([ADR-0024](adr/0024-page-history-in-git-is-optional.md)).

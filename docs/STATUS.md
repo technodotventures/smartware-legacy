@@ -11,8 +11,8 @@
 > canonical state; if it disagrees with a canonical source, this file is wrong.
 > A fresh agent should be able to read this file alone and know where the project is.
 
-**Branch:** `release/0.8.4` · **Trunk:** `main`
-**Version:** 0.8.4 · **Spec:** smartware-spec-v1.6.16.md · **Protocol:** smartware-protocol-v0.5.0.md · **Schemas:** v0.4.2, v0.5.0, v0.5.1
+**Branch:** `fix/secure-fts-and-incremental-reads` · **Trunk:** `main`
+**Version:** 0.8.5 · **Spec:** smartware-spec-v1.6.16.md · **Protocol:** smartware-protocol-v0.5.0.md · **Schemas:** v0.4.2, v0.5.0, v0.5.1
 
 ## Declared (human-owned; the only non-derived block)
 
@@ -69,8 +69,9 @@
 | [0022](adr/0022-coffee-company-brain-acceptance-gate.md) | ADR-0022 — Coffee company-brain acceptance gate: the packaged artifact, a six-business fixture, and the surface it forced | (no status line) |  |
 | [0023](adr/0023-which-schema-covers-the-l0-record-and-the-l2-page-frontmatter.md) | `observation.schema.json` covers the wire observation, not the L0 record; the compiled L2 page frontmatter must conform to `page-frontmatter.schema.json` | Proposed — the two fixes this record decides are owner-gated (one publishes a record surface, the other changes an L2 artifact a core verb reads). The boundary statement in `schemas/v0.5.0/README.md` and the boundary-pinning tests shipped with this ADR move **no** published schema byte. | 2026-09-15 |
 | [0024](adr/0024-page-history-in-git-is-optional.md) | Page history in Git is optional | Proposed | 2026-12-29 |
+| [0025](adr/0025-remove-deleted-search-terms.md) | Remove deleted search terms | Proposed | 2026-12-31 |
 
-**Pending decision:** 0001 (ADR-0001 — Retention, Expiry & Archival), 0011 (ADR-0011 — `claim.schema.json` describes the L1 record, so the extraction materialization block is enumerated in it), 0015 (ADR 0015 — Host-registered lanes are not v0.5.0 scopes, and the substrate has exactly one ActorId), 0017 (ADR 0017 — A canonical claim log written before ADR-0016 is repaired by an offline, L0-derived, append-only pass (an out-of-band migration, not a protocol verb)), 0018 (ADR 0018 — A matched `operation_id` returns the recorded result: REFLECT replay writes nothing), 0023 (ADR 0023 — `observation.schema.json` covers the wire observation, not the L0 record; the compiled L2 page frontmatter must conform to `page-frontmatter.schema.json`), 0024 (ADR 0024 — Page history in Git is optional)
+**Pending decision:** 0001 (ADR-0001 — Retention, Expiry & Archival), 0011 (ADR-0011 — `claim.schema.json` describes the L1 record, so the extraction materialization block is enumerated in it), 0015 (ADR 0015 — Host-registered lanes are not v0.5.0 scopes, and the substrate has exactly one ActorId), 0017 (ADR 0017 — A canonical claim log written before ADR-0016 is repaired by an offline, L0-derived, append-only pass (an out-of-band migration, not a protocol verb)), 0018 (ADR 0018 — A matched `operation_id` returns the recorded result: REFLECT replay writes nothing), 0023 (ADR 0023 — `observation.schema.json` covers the wire observation, not the L0 record; the compiled L2 page frontmatter must conform to `page-frontmatter.schema.json`), 0024 (ADR 0024 — Page history in Git is optional), 0025 (ADR 0025 — Remove deleted search terms)
 
 ## Verification state
 

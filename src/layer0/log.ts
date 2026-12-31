@@ -1,6 +1,6 @@
 // Layer 0 — JSONL append-only evidence log
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Observation } from './types.js';
 
@@ -44,14 +44,53 @@ export function appendObservationAt(evidenceDir: string, date: string, obs: Obse
 export function readFile(evidenceDir: string, date: string): Observation[] {
   const path = dateToPath(evidenceDir, date);
   if (!existsSync(path)) return [];
-  const lines = readFileSync(path, 'utf-8').split('\n').filter(Boolean);
+  return parseLines(path, readFileSync(path, 'utf-8'));
+}
+
+function parseLines(path: string, text: string, previous = 0): Observation[] {
+  const lines = text.split('\n').filter(Boolean);
   return lines.map((line, i) => {
     try {
       return JSON.parse(line) as Observation;
     } catch {
-      throw new Error(`Malformed JSONL at ${path}:${i + 1}`);
+      throw new Error(`Malformed JSONL at ${path}:${previous + i + 1}`);
     }
   });
+}
+
+/** A read cursor per open core. Keep only file positions, never private content.
+ * A caller with an older sequence, a replaced file or a truncation gets a full
+ * read of that day. A restore can append to an older day, so track each file. */
+export class EvidenceReader {
+  private positions = new Map<string, { dev: number; ino: number; bytes: number; lines: number; sequence: number }>();
+
+  *read(evidenceDir: string, fromDate = '', after = -1): Generator<Observation> {
+    for (const date of listDates(evidenceDir)) {
+      if (date < fromDate) continue;
+      const path = dateToPath(evidenceDir, date);
+      const fd = openSync(path, 'r');
+      let rows: Observation[];
+      try {
+        const { dev, ino, size } = fstatSync(fd);
+        const last = this.positions.get(path);
+        const cursor = last && last.sequence <= after && last.dev === dev && last.ino === ino && last.bytes <= size
+          ? last : { bytes: 0, lines: 0, sequence: -1 };
+        const buffer = Buffer.allocUnsafe(size - cursor.bytes);
+        for (let offset = 0; offset < buffer.length;) {
+          const n = readSync(fd, buffer, offset, buffer.length - offset, cursor.bytes + offset);
+          if (!n) throw new Error(`Evidence file changed during read: ${path}`);
+          offset += n;
+        }
+        rows = parseLines(path, buffer.toString('utf8'), cursor.lines);
+        let sequence = cursor.sequence;
+        for (const row of rows) sequence = Math.max(sequence, row.integrity.sequence);
+        this.positions.set(path, { dev, ino, bytes: size, lines: cursor.lines + rows.length, sequence });
+      } finally {
+        closeSync(fd);
+      }
+      yield* rows;
+    }
+  }
 }
 
 /**
