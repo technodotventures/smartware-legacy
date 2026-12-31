@@ -74,6 +74,40 @@ function normalise(name: string): string {
   return name.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
 }
 
+/** A dropped letter is a typo only in a word this long: "jonson" for "johnson". */
+const MIN_TYPO_WORD = 6;
+/** "cost" and "costs" are one thing. */
+const MIN_PLURAL_WORD = 3;
+
+/** Only inside the word. At either end it makes another word: "office" and "officer". */
+function dropsInnerLetter(short: string, long: string): boolean {
+  if (long.length !== short.length + 1) return false;
+  let index = 0;
+  while (index < short.length && short[index] === long[index]) index += 1;
+  return index > 0 && index < short.length && short.slice(index) === long.slice(index + 1);
+}
+
+/**
+ * Whether two similar names can be one thing. Jaro-Winkler rewards a shared
+ * beginning, so "Sarah Jones" and "Sarah James", "TKT-212" and "TKT-213", and
+ * "Release 2.3" and "Release 2.4" all score above the merge threshold. A wrong
+ * merge files one person's facts under another, while a missed merge only
+ * leaves two entries. So each word must be the same, lack one letter, or
+ * (except for people) be the plural of the other, and numbers must be equal.
+ */
+function canBeSameEntity(left: string, right: string, involvesPerson: boolean): boolean {
+  const leftWords = left.split(' ');
+  const rightWords = right.split(' ');
+  return leftWords.length === rightWords.length && leftWords.every((word, index) => {
+    const other = rightWords[index]!;
+    if (word === other) return true;
+    if (/\p{N}/u.test(word + other)) return false;
+    const [short, long] = word.length < other.length ? [word, other] : [other, word];
+    return (short.length >= MIN_TYPO_WORD && dropsInnerLetter(short, long))
+      || (!involvesPerson && short.length >= MIN_PLURAL_WORD && long === `${short}s`);
+  });
+}
+
 /** Default thresholds when entity_resolution config is not set */
 const DEFAULT_AUTO_MERGE_THRESHOLD = 0.92;
 const DEFAULT_BORDERLINE_THRESHOLD = 0.85;
@@ -121,6 +155,9 @@ export function resolveEntity(
   // 3. Fuzzy match with three-zone logic (prefer same-type, but allow cross-type)
   let bestMatch: Entity | null = null;
   let bestScore = 0;
+  // The closest spelling can be a different thing, so look for one that fits on its own.
+  let mergeMatch: Entity | null = null;
+  let mergeScore = 0;
 
   for (const entity of allEntities) {
     const candidates = [entity.canonical_name, ...entity.aliases];
@@ -131,24 +168,29 @@ export function resolveEntity(
         bestScore = score;
         bestMatch = entity;
       }
+      if (score >= autoMerge && score > mergeScore
+        && canBeSameEntity(normName, normCandidate, type === 'person' || entity.type === 'person')) {
+        mergeScore = score;
+        mergeMatch = entity;
+      }
     }
   }
 
-  if (bestMatch && bestScore >= autoMerge) {
+  if (mergeMatch && mergeScore >= autoMerge) {
     // Zone 1: HIGH confidence — auto-merge
     _mergeLog.push({
       from_name: name,
-      to_name: bestMatch.canonical_name,
-      to_entity_id: bestMatch.id,
-      jaro_winkler_score: bestScore,
+      to_name: mergeMatch.canonical_name,
+      to_entity_id: mergeMatch.id,
+      jaro_winkler_score: mergeScore,
       resolution: 'auto',
     });
-    maybeUpgradeType(bestMatch, type, store);
-    return { id: bestMatch.id, isNew: false, matchConfidence: bestScore, mergedIntoName: bestMatch.canonical_name };
+    maybeUpgradeType(mergeMatch, type, store);
+    return { id: mergeMatch.id, isNew: false, matchConfidence: mergeScore, mergedIntoName: mergeMatch.canonical_name };
   }
 
   if (bestMatch && bestScore >= borderline) {
-    // Zone 2: BORDERLINE — log the rejection, create new entity
+    // Zone 2: BORDERLINE, or close in spelling but not the same thing — log the rejection, create new entity
     // (LLM disambiguation handled separately by caller when needed)
     _mergeLog.push({
       from_name: name,
@@ -184,4 +226,28 @@ function maybeUpgradeType(entity: Entity, newType: string, store: ClaimStore): v
     entity.type = newType;
     store.updateEntityType(entity.id, newType);
   }
+}
+
+/**
+ * Before 0.8.6, a similar spelling was enough to file one thing's facts under
+ * another. Every claim still holds the name it was recorded with, so give those
+ * claims the entity their own name resolves to. Only the derived tables change;
+ * a rebuild from the claim log gives the same grouping. A name that spelling
+ * alone could not have joined was put there on purpose, and stays.
+ *
+ * Returns the number of claims that moved. A second run moves none.
+ */
+export function separateWrongMerges(store: ClaimStore): number {
+  return store.transaction(() => {
+    let moved = 0;
+    for (const { entity, name } of store.listRenamedSubjects()) {
+      const own = normalise(name);
+      const names = [entity.canonical_name, ...entity.aliases].map(normalise);
+      if (!own || names.some(other => other === own || canBeSameEntity(own, other, entity.type === 'person'))) continue;
+      if (!names.some(other => jaroWinkler(own, other) >= DEFAULT_AUTO_MERGE_THRESHOLD)) continue;
+      const target = resolveEntity(name, entity.type, entity.scope, store);
+      if (target.id !== entity.id) moved += store.moveClaims(entity.id, name, target.id);
+    }
+    return moved;
+  });
 }

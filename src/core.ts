@@ -58,6 +58,7 @@ import { ScopeRegistry } from './scopes/registry.js';
 import { writeManifest, countWikiPages } from './layer2/manifest.js';
 import { ensureGitRepo } from './layer2/git.js';
 import { replayCatchUp } from './layer1/replay.js';
+import { separateWrongMerges } from './layer1/entities.js';
 import { iterAllClaimVersions, type ClaimVersionRecord } from './layer1/jsonl.js';
 import { EvidenceReader, readOne } from './layer0/log.js';
 import type { Actor, EffectiveStatus, Observation } from './layer0/types.js';
@@ -488,12 +489,12 @@ export class SmartwareCore {
     layer0.catchUp(core.evidenceDir);
     if (recovery.pendingOperations.length === 0) {
       await replayCatchUp(core.evidenceDir, store, layer0);
+      separateWrongMerges(store);
     }
     // Backfill derived search structures on upgrade/open. Older databases do
     // not have the claim-granular FTS table until this version creates it.
     // Fallback page rows keyed by claim id can outlive their last entity.
-    if (core.purgeRetiredSearch) searchIndex.getDB().exec('DELETE FROM search_index');
-    syncSearchFromClaims(store, searchIndex);
+    syncSearchFromClaims(store, searchIndex, undefined, core.purgeRetiredSearch);
     // Backfill the raw-observation FTS window (spec §10a). Regenerable from
     // the evidence JSONL; terminal-state observations are excluded here so a
     // wipe-and-rebuild equals the live index (rebuild-equivalence contract).
@@ -1612,7 +1613,17 @@ export class SmartwareCore {
 
   async correct(params: CorrectParams): Promise<CorrectResult> {
     this.fenceGuard('correct');
-    const result = await handleCorrect(params, this.evidenceDir, this.layer0, this.store, this.getConfig());
+    const result = await handleCorrect(
+      params,
+      this.evidenceDir,
+      this.layer0,
+      this.store,
+      this.getConfig(),
+      // The correction's catch-up materialises claim rows for events this process
+      // has not replayed, in any scope — the lane re-syncs the scopes it touched
+      // (in addition to the corrected scope's re-sync below; kanban t_a6bf30a8).
+      this.searchIndex,
+    );
     // Keep the claim-FTS surface truthful, exactly as `consolidate()` does below:
     // CORRECT retracts the target claim and spawns a replacement, and both halves
     // live in the derived rows the index is built from. A verb that appends claim
@@ -1628,28 +1639,17 @@ export class SmartwareCore {
 
   async revise(params: ReviseParams): Promise<ReviseResult> {
     this.fenceGuard('revise');
-    const result = await handleReviseSpec(
+    return handleReviseSpec(
       params,
       this.dataDir,
       this.store,
       this.getConfig(),
       { opsDir: this.opsDir },
+      // Both the core and MCP dispatchers sync the affected scope in handleRevise.
+      undefined,
+      undefined,
+      this.searchIndex,
     );
-    // Keep the claim-FTS surface truthful, exactly as `correct()` above and
-    // `consolidate()` below do: REVISE appends a claim version through the
-    // store, and the derived rows the index is built from move with it. A verb
-    // that resyncs nothing answers a warranted revision with a claim the search
-    // lane cannot see — the other half of the corrected claim keeps answering,
-    // the revised one does not, until some later write happens to re-sync the
-    // scope (measured through the Coffee adapter, kanban t_336ba0b9: in-process
-    // recall served one row while every restart — the canonical surface —
-    // served two). The re-sync is semantics-neutral on purpose: it makes the
-    // live lane equal whatever the store says is indexable, so it holds
-    // whether a REVISE leaves the target active or (per the demotion
-    // carry-forward decision, t_742e31f9) still superseded.
-    const revisedScope = this.store.getClaim(result.claim_id)?.scope;
-    syncSearchFromClaims(this.store, this.searchIndex, revisedScope);
-    return result;
   }
 
   private checkpointSearch(): void {
@@ -1681,6 +1681,12 @@ export class SmartwareCore {
       this.store,
       this.getConfig(),
       { opsDir: this.opsDir },
+      undefined,
+      // FORGET ends with a catch-up that materialises claim rows for events
+      // this process has not replayed (a legacy/host claim_extracted, another
+      // writer's correction or tombstone). Without the lane it re-syncs
+      // nothing and live recall misses them until some later write (t_a6bf30a8).
+      this.searchIndex,
     );
     // Keep the raw-search window truthful after mutations: a terminal
     // observation (tombstone/redaction → tombstoned/redacted) must leave the
@@ -1804,6 +1810,10 @@ export class SmartwareCore {
       store: this.store,
       config,
       opsDir: this.opsDir,
+      // The sweep's catch-up (it runs when something expired) materialises claim
+      // rows for events this process has not replayed; the lane re-syncs the
+      // scopes it touched (kanban t_a6bf30a8).
+      searchIndex: this.searchIndex,
     });
     if (this.purgeRetiredSearch && result.observations_expired) {
       const db = this.searchIndex.getDB();
@@ -1905,6 +1915,10 @@ export class SmartwareCore {
       this.layer0,
       this.store,
       this.getConfig(),
+      // The review ends with a catch-up that materialises claim rows for events
+      // this process has not replayed; the lane re-syncs the scopes it touched
+      // (kanban t_a6bf30a8).
+      this.searchIndex,
     );
     // Quarantine approval flips quarantined → accepted: the row must move
     // into the raw-search window; rejection removes it.

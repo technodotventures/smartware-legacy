@@ -20,7 +20,7 @@ import type { SmartwareConfig } from '../config.js';
 import type { Frontmatter, CompiledPage, CompilationAudit, CompileTelemetry, EntityMerge, PageEnvelope, PageNotice } from './types.js';
 import { PAGE_CATEGORY_DIRS } from './paths.js';
 import { ensurePrivateDirectory, writePrivateFile } from '../storage/private-fs.js';
-import { serialiseFrontmatter } from './frontmatter.js';
+import { serialisePageFrontmatter } from './frontmatter.js';
 import {
   isoDate,
   pageCitedClaimIds,
@@ -36,7 +36,7 @@ import {
 import { buildOneliner, buildParagraph, buildFullPage } from './resolutions.js';
 import { commitWikiChanges, buildCommitMessage, ensureGitRepo } from './git.js';
 import type { SearchIndex } from '../layer3/search.js';
-import { syncSearchFromClaims } from '../layer3/search.js';
+import { syncSearchFromClaims, resyncCatchUpScopes } from '../layer3/search.js';
 import { SMARTWARE_VERSION } from '../version.js';
 
 const COMPILER_VERSION = SMARTWARE_VERSION;
@@ -150,8 +150,15 @@ export async function compile(
   // ── Stage 3 & 4: RECONCILE + TAG (via replay) ───────────────────────────
   const stageReconcileStart = Date.now();
   resetEntityTelemetry();
-  await replayCatchUp(evidenceDir, store, layer0, config, sourceObservations, statusMap);
+  const caughtUp = await replayCatchUp(evidenceDir, store, layer0, config, sourceObservations, statusMap);
   stageDurations['reconcile'] = Date.now() - stageReconcileStart;
+
+  // The catch-up replays the whole log tail (every scope), while stage 4.5
+  // re-syncs `options.scope` only — so a claim an event from another writer
+  // materialised in ANOTHER scope needs the lane there too, or the live process
+  // answers without it until a later re-syncing write (kanban t_a6bf30a8).
+  const extraCaughtUpScopes = caughtUp.touchedScopes.filter(scope => scope !== options.scope);
+  if (extraCaughtUpScopes.length > 0) resyncCatchUpScopes(searchIndex, store, extraCaughtUpScopes);
 
   // ── Stage 4.5: SEARCH INDEX (L3 from L1 — decoupled from L2) ──────────
   // Index claims into L3 immediately after replay. This ensures newly-
@@ -322,7 +329,12 @@ export async function compile(
       body = `\n## Current Understanding\n\n${oneliner}\n\n${paragraph}\n\n${fullPage}\n\n${evidenceTimeline}\n`;
     }
 
-    const raw = serialiseFrontmatter(frontmatter, body);
+    // The re-serialise refuses *by page*: a hand-authored page can carry a mixed `notices`
+    // array (the reader yields one for a block array with a non-mapping item — a bare `- `, a
+    // `|-`, a nested sequence; VERIFY t_6012c8ca Finding 2), and a compile that meets one must
+    // name the page it cannot carry — not throw unnamed from inside the writer — and must leave
+    // the page's bytes exactly as authored rather than drop or stringify the item (t_5742162f).
+    const raw = serialisePageFrontmatter(pagePath, frontmatter, body);
 
     // Write page
     ensurePrivateDirectory(path.dirname(pagePath));

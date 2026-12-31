@@ -1,3 +1,3 @@
 // Single source of truth for the Smartware version string.
 // Keep in sync with package.json's "version" field.
-export const SMARTWARE_VERSION = '0.8.5' as const;
+export const SMARTWARE_VERSION = '0.8.6' as const;

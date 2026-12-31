@@ -1,6 +1,6 @@
 {
   "name": "smartware",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "description": "An open, user-owned memory protocol for every app and agent, with provenance, bitemporal truth, policy-first retrieval, and safe fallback.",
   "type": "module",
   "main": "dist/core.js",
@@ -36,6 +36,7 @@
     "benchmark:retrieval-kernel": "npm run build --silent && node scripts/run-retrieval-kernel-benchmark.mjs benchmarks/retrieval/kernel-contract-v1.json",
     "benchmark:retrieval-arena": "npm run build --silent && node scripts/evaluate-retrieval-arena.mjs benchmarks/retrieval/arena-contract-v1.json benchmarks/retrieval/arena-contract-run-v1.json",
     "benchmark:retrieval-activation-contract": "npm run build --silent && node scripts/evaluate-retrieval-activation.mjs benchmarks/retrieval/arena-contract-v1.json benchmarks/retrieval/arena-contract-run-v1.json benchmarks/retrieval/activation-contract-v1.json --expect-hold",
+    "benchmark:procedure-replay": "node scripts/run-procedure-replay-benchmark.mjs benchmarks/procedure-replay/contract-v1.json",
     "prepare": "tsc"
   },
   "keywords": [

@@ -161,7 +161,7 @@ async function requestAnthropicText(config: SmartwareConfig, system: string | un
   return text;
 }
 
-/** OpenAI's chat completions, which OpenRouter speaks as well. */
+/** Chat completions shared by OpenAI, OpenRouter and DeepSeek. */
 async function requestChatText(
   name: string, url: string, headers: Record<string, string>,
   config: SmartwareConfig, system: string | undefined, prompt: string, maxTokens: number,
@@ -202,6 +202,11 @@ async function requestLLMText(config: SmartwareConfig, options: { system?: strin
   if (config.llm.provider === 'openrouter') {
     return requestChatText('OpenRouter', 'https://openrouter.ai/api/v1/chat/completions', {
       authorization: 'Bearer ' + requireEnv('OPENROUTER_API_KEY', 'openrouter'),
+    }, config, options.system, options.prompt, options.maxTokens);
+  }
+  if (config.llm.provider === 'deepseek') {
+    return requestChatText('DeepSeek', 'https://api.deepseek.com/chat/completions', {
+      authorization: 'Bearer ' + requireEnv('DEEPSEEK_API_KEY', 'deepseek'),
     }, config, options.system, options.prompt, options.maxTokens);
   }
   throw new Error('Unsupported llm provider: ' + config.llm.provider);
