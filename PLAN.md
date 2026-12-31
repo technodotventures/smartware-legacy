@@ -13,6 +13,9 @@ this file as it works.
 tech: L0 append-only observation log and the storage durability around it (integrity chain, idempotency, fencing)
 files: [src/core.ts, src/compile_queue/**, src/layer0/**, src/storage/**, docs/atomicity.md]
 links: [claims]
+- [x] Read only newly appended evidence when refreshing activity {#evidence-tail}
+  by: codex
+  from: agent
 - [x] Tell a spent account from a busy one, also for spend limits {#evidence-refusal-reason}
   tech: src/extraction/llm.ts (refusalOf)
   by: claude
@@ -77,6 +80,12 @@ needs: [evidence]
 tech: L3 retrieval: policy-first filtering, hybrid search with reciprocal-rank fusion, freshness-bound semantic partitions
 files: [src/layer3/**, benchmarks/**, src/evaluation/**]
 needs: [claims]
+- [x] Remove retired rows immediately for hosts that request it {#purge-retired}
+  by: codex
+  from: agent
+- [x] Remove deleted words from existing and future search indexes {#recall-secure-delete}
+  by: codex
+  from: agent
 - [x] Search saved notes for any word of a question, and say which words matched {#recall-any-word}
   tech: src/layer3/search.ts (match: 'any')
   by: claude
@@ -158,6 +167,9 @@ links: [governance]
 tech: evidence-gated activation, conformance, and the substrate journal/status loop
 files: [benchmarks/**, scripts/substrate-*.mjs, docs/conformance-status.md, docs/journal/**, docs/substrate.json]
 links: [claims, recall, governance]
+- [x] Verify maintenance release 0.8.5 {#release-085}
+  by: codex
+  from: agent
 - [x] Prepare maintenance release 0.8.4 {#release-084}
   by: claude
   from: agent
@@ -178,6 +190,9 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-31: Offer immediate retirement of filtered search rows to embedded hosts. Preserve the default query counters and the authorization rules.
+- 2026-12-31: Remember byte offsets in the open core only. Check new records against the sequence index and fall back to full reads on a mismatch.
+- 2026-12-31: Secure all three FTS5 tables. Rebuild old postings and compact the shared SQLite database once before marking cleanup complete. Keep the evidence log unchanged.
 - 2026-12-31: The secret check knows the current key formats, and a bearer token needs 16 characters with a digit. The check refuses a note, so a word after "Bearer" must not be enough.
 - 2026-12-30: A host tells a run about a refusal it already knows, instead of the engine remembering one. The host learns first when an account works again, and the queue file keeps its format.
 - 2026-12-29: Page history in Git is optional (ADR-0024). Smartware 0.8.4 keeps the 0.8 wire and storage formats: new reads and options are additive, and defaults stay as they were.

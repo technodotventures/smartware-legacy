@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { appendObservationAt } from '../src/layer0/log.js';
 import { SmartwareCore } from '../src/core.js';
@@ -82,4 +82,24 @@ it('leaves out erased records', async () => {
 it('is for the owner only', async () => {
   core.ensureTrustedClientGrant(AGENT.id, 'agent', ['*']);
   expect(() => core.readEvidenceLog({ actor: AGENT })).toThrow(/owner/i);
+});
+
+it('reads a same-day append without parsing the earlier activity again', async () => {
+  const earlier = await save('Earlier 🚲');
+  core.listActivity({ actor: OWNER });
+  const seen = core.activitySequence();
+  const later = await save('Later 🚆');
+  const parse = vi.spyOn(JSON, 'parse');
+  try {
+    expect(core.readEvidenceLog({ actor: OWNER, after_sequence: seen })).toMatchObject([{ id: later.id }]);
+    expect(parse.mock.calls.some(([line]) => line.includes(earlier.id))).toBe(false);
+  } finally {
+    parse.mockRestore();
+  }
+  // A second consumer with an older cursor still sees all of its own changes.
+  expect(core.readEvidenceLog({ actor: OWNER, after_sequence: 0 }).map(row => row.id)).toEqual([earlier.id, later.id]);
+  const next = core.activitySequence();
+  const last = await save('Cross-scope', 'self');
+  expect(core.readEvidenceLog({ actor: OWNER, scopes: ['workspace'], after_sequence: next })).toEqual([]);
+  expect(core.readEvidenceLog({ actor: OWNER, after_sequence: next })).toMatchObject([{ id: last.id }]);
 });

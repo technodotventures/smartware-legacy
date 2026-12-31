@@ -88,10 +88,10 @@ function stage(dataDir: string, retention: boolean): void {
   saveConfig(dataDir, cfg);
 }
 
-async function newFixture(retention = false): Promise<Fixture> {
+async function newFixture(retention = false, purgeRetiredSearch = false): Promise<Fixture> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-mutation-sync-'));
   stage(dataDir, retention);
-  const core = await SmartwareCore.open({ dataDir, ownerId: OWNER.id });
+  const core = await SmartwareCore.open({ dataDir, ownerId: OWNER.id, purgeRetiredSearch });
   const dbPath = path.join(dataDir, 'smartware.db');
   const store = new ClaimStore(dbPath);
   store.setDataDir(dataDir);
@@ -463,5 +463,35 @@ describe('5. QUARANTINE_REVIEW (approve)', () => {
     expect(after).toEqual(before);
     expect(inProcess.ids).toEqual([claim.id]);
     expect(inProcess).toEqual(fresh);
+  });
+});
+
+describe('immediate removal of retired search entries', () => {
+  it.each(['claim', 'redaction', 'observation', 'cross-scope', 'retention', 'offboarding'] as const)('purges %s while the core is open', async kind => {
+    const fx = await newFixture(kind === 'retention', true);
+    const subject = 'Sapphire Glacier';
+    const obs = await fx.core.observe({
+      actor: OWNER, type: 'message', content: { format: 'text/plain', body: subject },
+      scope: kind === 'cross-scope' ? 'self' : SCOPE, observed_at: T1,
+    });
+    const entityId = insertEntity(fx, subject);
+    const claim = buildClaim({ entityId, subject, predicate: 'state', value: 'retired', evidence: [obs.id] });
+    fx.store.insertClaim(claim);
+    syncSearchFromClaims(fx.store, fx.searchIndex, SCOPE);
+    expect(fx.searchIndex.searchClaims(subject, SCOPE)).toHaveLength(1);
+    expect(fx.searchIndex.search(subject, SCOPE)).toHaveLength(1);
+    if (kind === 'retention') {
+      await fx.core.expireRetention({ actor: OWNER, scope: SCOPE, as_of: AS_OF });
+    } else if (kind === 'offboarding') {
+      await fx.core.forgetScope({ actor: OWNER, scope: SCOPE, reason: 'offboarding' });
+    } else {
+      const target = kind === 'observation' || kind === 'cross-scope'
+        ? { type: 'observation' as const, id: obs.id } : { type: 'claim' as const, id: claim.id };
+      await fx.core.forget({ actor: OWNER, target,
+        mode: kind === 'redaction' ? 'redact_if_supported' : 'tombstone', reason: 'survey' });
+    }
+    expect(fx.searchIndex.searchClaims(subject, SCOPE)).toEqual([]);
+    expect(fx.searchIndex.search(subject, SCOPE)).toEqual([]);
+    expect(fx.searchIndex.getObservationFreshness(obs.id) !== null).toBe(kind === 'claim' || kind === 'redaction');
   });
 });

@@ -272,8 +272,10 @@ export class Layer0Index {
    * (statuses only transition via observe/mutation events, which a compile
    * run does not issue for the same observations).
    */
-  getEffectiveStatusMap(): Map<string, EffectiveStatus | null> {
-    const rows = this.stmt('SELECT id, effective_status FROM observations').all() as Array<{ id: string; effective_status: string }>;
+  getEffectiveStatusMap(after?: number): Map<string, EffectiveStatus | null> {
+    const sql = 'SELECT id, effective_status FROM observations';
+    const rows = (after === undefined ? this.stmt(sql).all()
+      : this.stmt(sql + ' WHERE sequence > ?').all(after)) as Array<{ id: string; effective_status: string }>;
     const map = new Map<string, EffectiveStatus | null>();
     for (const row of rows) map.set(row.id, (row.effective_status as EffectiveStatus) ?? null);
     return map;

@@ -59,7 +59,7 @@ import { writeManifest, countWikiPages } from './layer2/manifest.js';
 import { ensureGitRepo } from './layer2/git.js';
 import { replayCatchUp } from './layer1/replay.js';
 import { iterAllClaimVersions, type ClaimVersionRecord } from './layer1/jsonl.js';
-import { readAll, readOne } from './layer0/log.js';
+import { EvidenceReader, readOne } from './layer0/log.js';
 import type { Actor, EffectiveStatus, Observation } from './layer0/types.js';
 import type { ClaimRelation, EpistemicTag } from './layer1/types.js';
 import { epistemicToTag } from './layer1/types.js';
@@ -147,6 +147,9 @@ export interface SmartwareCoreOptions {
    * higher epoch. Omit for legacy, unfenced operation.
    */
   fencingToken?: number;
+  /** Drop retired rows immediately, including claims normally kept for filtered-hit counters.
+   * This affects only derived search data. The evidence and claim history are unchanged. */
+  purgeRetiredSearch?: boolean;
   /** Crash-boundary test seam (ADR-0010): fired at intent / observation / commit. */
   commitHooks?: ObserveCommitHooks;
 }
@@ -378,6 +381,8 @@ export class SmartwareCore {
   readonly previewStore: CascadePreviewStore;
 
   private layer0: Layer0Index;
+  private readonly evidenceReader = new EvidenceReader();
+  private purgeRetiredSearch = false;
   private store: ClaimStore;
   private searchIndex: SearchIndex;
   private sessionStore: SessionStore;
@@ -437,6 +442,7 @@ export class SmartwareCore {
 
     const core = new SmartwareCore(options.dataDir, layer0, store, searchIndex, sessionStore, fence, metrics, latency);
     // Canonical writer identity + the crash-boundary hook seam (ADR-0010 / test harness).
+    core.purgeRetiredSearch = options.purgeRetiredSearch === true;
     core.writerId = loadConfig(options.dataDir).writer_id;
     core.observeHooks = options.commitHooks ?? null;
     // ADR-0007: a fenced writer claims its epoch before any recovery or derived-index
@@ -485,11 +491,14 @@ export class SmartwareCore {
     }
     // Backfill derived search structures on upgrade/open. Older databases do
     // not have the claim-granular FTS table until this version creates it.
+    // Fallback page rows keyed by claim id can outlive their last entity.
+    if (core.purgeRetiredSearch) searchIndex.getDB().exec('DELETE FROM search_index');
     syncSearchFromClaims(store, searchIndex);
     // Backfill the raw-observation FTS window (spec §10a). Regenerable from
     // the evidence JSONL; terminal-state observations are excluded here so a
     // wipe-and-rebuild equals the live index (rebuild-equivalence contract).
     syncObservationsFromEvidence(core.evidenceDir, layer0, searchIndex);
+    if (core.purgeRetiredSearch) core.checkpointSearch();
 
     // Durable compile queue (spec §9.1): open the derived ledger + O(1)
     // fingerprint index, reconcile running/pending jobs with the evidence
@@ -1122,7 +1131,7 @@ export class SmartwareCore {
     const events: SmartwareActivityEvent[] = [];
     const status = this.layer0.getEffectiveStatusMap();
 
-    for (const obs of readAll(this.evidenceDir)) {
+    for (const obs of this.evidenceReader.read(this.evidenceDir)) {
       if (obs.status !== 'accepted' || status.get(obs.id) !== 'accepted') continue;
       if (options.scope && obs.scope !== options.scope) continue;
       if (!options.scope && !mayRead(obs.scope)) continue;
@@ -1249,9 +1258,9 @@ export class SmartwareCore {
     const firstDate = this.layer0.firstDateAfter(after);
     if (firstDate === null) return [];
     const scopes = params.scopes && new Set(params.scopes);
-    const statuses = this.layer0.getEffectiveStatusMap();
+    const statuses = this.layer0.getEffectiveStatusMap(params.after_sequence);
     const records: SmartwareEvidenceRecord[] = [];
-    for (const observation of readAll(this.evidenceDir, firstDate)) {
+    for (const observation of this.evidenceReader.read(this.evidenceDir, firstDate, after)) {
       const effective_status = statuses.get(observation.id);
       if (!effective_status || effective_status === 'erased') continue;
       if (observation.integrity.sequence <= after || (scopes && !scopes.has(observation.scope))) continue;
@@ -1643,6 +1652,26 @@ export class SmartwareCore {
     return result;
   }
 
+  private checkpointSearch(): void {
+    // Readers may still pin old WAL frames. A busy checkpoint leaves them
+    // until those readers release their snapshots and the next checkpoint.
+    this.searchIndex.getDB().pragma('wal_checkpoint(TRUNCATE)');
+  }
+
+  private refreshRetiredClaims(scope: string): void {
+    const db = this.searchIndex.getDB();
+    db.transaction(() => {
+      // Legacy imports can cite a note in a different scope. Include any
+      // newly retracted claims still present in that scope's search index.
+      const stale = db.prepare(`SELECT DISTINCT f.scope FROM claim_search_index f
+        JOIN claims c ON c.id = f.claim_id WHERE c.status = 'retracted'`).pluck().all() as string[];
+      for (const name of new Set([scope, ...stale])) {
+        this.searchIndex.removePagesByScope(name);
+        syncSearchFromClaims(this.store, this.searchIndex, name);
+      }
+    })();
+  }
+
   async forget(params: ForgetParams): Promise<ForgetResult> {
     this.fenceGuard('forget');
     const result = await handleForget(
@@ -1660,6 +1689,14 @@ export class SmartwareCore {
       ? params.target.id
       : params.target_obs_id;
     if (targetId) this.reconcileObservationIndexRow(targetId);
+    if (this.purgeRetiredSearch) {
+      if (result.target_kind === 'claim' || result.claims_retracted) {
+        const scope = result.target_kind === 'claim'
+          ? this.claimScope(result.target_id) : this.observationScope(result.target_id);
+        if (scope) this.refreshRetiredClaims(scope);
+      }
+      this.checkpointSearch();
+    }
     return result;
   }
 
@@ -1675,7 +1712,7 @@ export class SmartwareCore {
   ): Promise<ForgetScopeResult> {
     this.fenceGuard('forgetScope');
     const config = this.getConfig();
-    return handleForgetScope(params, {
+    const result = await handleForgetScope(params, {
       evidenceDir: this.evidenceDir,
       dataDir: this.dataDir,
       layer0: this.layer0,
@@ -1687,6 +1724,11 @@ export class SmartwareCore {
       compileQueue: this.compileQueue,
       fingerprintIndex: this.fingerprintIndex,
     });
+    if (this.purgeRetiredSearch) {
+      if (result.reason === 'offboarding') this.refreshRetiredClaims(result.scope);
+      this.checkpointSearch();
+    }
+    return result;
   }
 
   /**
@@ -1755,7 +1797,7 @@ export class SmartwareCore {
   async expireRetention(params: ExpireRetentionParams): Promise<ExpireRetentionResult> {
     this.fenceGuard('expireRetention');
     const config = this.getConfig();
-    return handleExpireRetention(params, {
+    const result = await handleExpireRetention(params, {
       evidenceDir: this.evidenceDir,
       dataDir: this.dataDir,
       layer0: this.layer0,
@@ -1763,6 +1805,19 @@ export class SmartwareCore {
       config,
       opsDir: this.opsDir,
     });
+    if (this.purgeRetiredSearch && result.observations_expired) {
+      const db = this.searchIndex.getDB();
+      db.transaction(() => {
+        const retired = db.prepare(`SELECT m.obs_id FROM observation_meta m
+          JOIN observations o ON o.id = m.obs_id
+          WHERE m.scope = ? AND o.effective_status IN ('tombstoned', 'redacted', 'rejected', 'erased')`
+        ).pluck().all(result.scope) as string[];
+        for (const id of retired) this.searchIndex.removeObservation(id);
+        if (result.claims_retracted) this.refreshRetiredClaims(result.scope);
+      })();
+      this.checkpointSearch();
+    }
+    return result;
   }
 
   /**

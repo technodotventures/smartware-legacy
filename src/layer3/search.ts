@@ -220,6 +220,30 @@ interface PageToIndex {
   raw: string;
 }
 
+const searchTables = ['search_index', 'claim_search_index', 'observation_search_index'];
+
+/** SQLite's page wiping and FTS5's removal of old postings are independent.
+ * Rebuilding keeps live rowids (including observation_meta references). Set the
+ * persistent flags last so an interrupted migration is retried on open. */
+function secureSearchTables(db: Database.Database, existing: boolean): void {
+  const pending = searchTables.filter(table =>
+    db.prepare(`SELECT v FROM ${table}_config WHERE k = 'secure-delete'`).pluck().get() !== 1);
+  if (!pending.length) return;
+  if (existing) {
+    db.transaction(() => {
+      for (const table of pending) db.exec(`INSERT INTO ${table}(${table}) VALUES('rebuild')`);
+    }).immediate();
+    // Old content may also survive in free pages or pre-migration WAL frames.
+    db.exec('VACUUM');
+    if (db.pragma('wal_checkpoint(TRUNCATE)', { simple: true })) {
+      throw new Error('Search index cleanup needs exclusive access. Close other readers and retry.');
+    }
+  }
+  db.transaction(() => {
+    for (const table of pending) db.exec(`INSERT INTO ${table}(${table}, rank) VALUES('secure-delete', 1)`);
+  }).immediate();
+}
+
 export class SearchIndex {
   private db: Database.Database;
   /** Cached per-row statements — per-call prepare() dominated the compile
@@ -242,13 +266,22 @@ export class SearchIndex {
   constructor(dbPath: string) {
     if (dbPath !== ':memory:') ensurePrivateDirectory(dirname(dbPath));
     this.db = new Database(dbPath);
-    if (dbPath !== ':memory:') ensurePrivateFile(dbPath);
+    try {
+      if (dbPath !== ':memory:') ensurePrivateFile(dbPath);
+      this.initialize();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  private initialize(): void {
+    this.db.pragma('secure_delete = ON');
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('busy_timeout = 5000');
-    // Derived-shape migration: the observation FTS is wipe-and-rebuildable
-    // from the evidence JSONL, so a stale shape (metadata columns inside the
-    // FTS row — deletes by UNINDEXED column cost a full scan, §11.2 re-run)
-    // is dropped and recreated with the meta-table design.
+    const existing = this.db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?)",
+    ).get(...searchTables);
     const obsFtsSql = this.db.prepare(
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'observation_search_index'",
     ).get() as { sql: string } | undefined;
@@ -267,6 +300,7 @@ export class SearchIndex {
     this.db.exec(OBSERVATION_FTS_SCHEMA);
     this.db.exec(OBSERVATION_META_SCHEMA);
     this.db.exec('DROP TABLE IF EXISTS observation_freshness');
+    secureSearchTables(this.db, Boolean(existing));
   }
 
   /** Index or re-index a compiled page */
