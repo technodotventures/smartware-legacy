@@ -124,6 +124,13 @@ Specification v1.6.16 conformance.
 
 ## Verified baseline
 
+An owner REFLECT without a scope targets all registered lanes and records
+`scope: null`. The old default also selected host lanes ending in
+`/personal`. The [original measurements](journal/2026-09-17-t_27c73d58.md)
+cover the earlier replay implementation. [ADR 0018](adr/0018-reflect-replay-returns-the-recorded-result.md)
+describes how a matching operation now returns its recorded result without
+running the compile again.
+
 Verified 2026-09-15 on Node v26.5.1 for the **L1 record writer's `supersedes` and the forgotten
 branch that required it** (`wip/smarty/l1-forgotten-supersedes`, kanban `t_3ba3ee39`, ADR-0014 — one
 `src/` line plus a published-schema relaxation, no wire change): **541 tests across 74 files**, 31
