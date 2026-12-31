@@ -26,8 +26,18 @@ Specification v1.6.16 conformance.
 
 ## Release identity
 
-- The package version is **0.8.5**. The files `package.json` and `src/version.ts` are kept
+- The package version is **0.8.6**. The files `package.json` and `src/version.ts` are kept
   in sync and are the single source of truth for the version string.
+- 0.8.6 no longer joins two entities because their names look alike
+  ([ADR-0026](adr/0026-similar-names-stay-apart.md)). Numbers must be equal,
+  and words may differ only by a letter missing inside them or, except for
+  people, a plural. The first open moves misfiled claims to the entity their
+  recorded name belongs to. No wire or storage format changes, and the
+  evidence and claim logs are not written.
+- 0.8.6 also writes only the search rows that changed. Since secure deletion
+  in 0.8.5, replacing every row at each open took most of the opening time.
+  The resulting index equals a full rebuild, and removed rows are still
+  deleted securely.
 - 0.8.5 enables secure deletion in the page, claim and observation search
   indexes. Opening old indexes rebuilds their postings and compacts SQLite
   once. FTS5 requires SQLite 3.42 or newer after a secure deletion.

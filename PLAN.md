@@ -59,6 +59,10 @@ links: [claims]
 tech: L1 claim store: entities, corroboration, conflicts, fingerprints, replay, tombstones
 files: [src/layer1/**]
 needs: [evidence]
+- [x] Keep people and tickets with similar names apart, and repair old mix-ups {#claims-similar-names}
+  tech: src/layer1/entities.ts (canBeSameEntity, separateWrongMerges), ADR-0026
+  by: claude
+  from: agent
 - [x] Never use a scope name as the subject of a fact {#claims-scope-subject}
   tech: src/protocol/reflect.ts (scopeSubject)
   by: claude
@@ -167,6 +171,9 @@ links: [governance]
 tech: evidence-gated activation, conformance, and the substrate journal/status loop
 files: [benchmarks/**, scripts/substrate-*.mjs, docs/conformance-status.md, docs/journal/**, docs/substrate.json]
 links: [claims, recall, governance]
+- [x] Prepare maintenance release 0.8.6 {#release-086}
+  by: claude
+  from: agent
 - [x] Verify maintenance release 0.8.5 {#release-085}
   by: codex
   from: agent
@@ -190,6 +197,8 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-31: Update the search tables by difference instead of replacing them. Secure deletion makes every removed row expensive, and most rows are the same at each open.
+- 2026-12-31: A similar spelling is not enough to join two entities (ADR-0026). A missed join is easier to undo than mixed facts. Repair existing stores at open, in the derived tables only.
 - 2026-12-31: Offer immediate retirement of filtered search rows to embedded hosts. Preserve the default query counters and the authorization rules.
 - 2026-12-31: Remember byte offsets in the open core only. Check new records against the sequence index and fall back to full reads on a mismatch.
 - 2026-12-31: Secure all three FTS5 tables. Rebuild old postings and compact the shared SQLite database once before marking cleanup complete. Keep the evidence log unchanged.

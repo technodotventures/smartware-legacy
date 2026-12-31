@@ -213,6 +213,33 @@ function observationFromRow(row: Record<string, unknown>): ObservationSearchResu
   };
 }
 
+const PAGE_COLUMNS = ['entity_id', 'entity_name', 'scope', 'content'];
+const CLAIM_COLUMNS = ['claim_id', 'entity_id', 'entity_name', 'scope', 'predicate', 'content'];
+const OBSERVATION_COLUMNS = ['obs_id', 'scope', 'type', 'actor_id', 'observed_at', 'captured_at', 'source_app',
+  'source_id', 'source_ref', 'sensitive', 'status', 'freshness', 'content', 'match_terms'];
+
+type SearchRow = Array<string | number | null>;
+
+function objectText(claim: Claim): string {
+  return typeof claim.object.value === 'string' ? claim.object.value : JSON.stringify(claim.object.value);
+}
+
+function claimRow(claim: Claim): SearchRow {
+  return [claim.id, claim.subject_id, claim.subject_name, claim.scope, claim.predicate,
+    searchable(`${claim.subject_name}\n${claim.predicate}: ${objectText(claim)}`)];
+}
+
+function entityRow(entity: Entity, claims: Claim[]): SearchRow {
+  const facts = claims.map(claim => `${claim.predicate}: ${objectText(claim)}`);
+  return [entity.id, entity.canonical_name, entity.scope, searchable(`${entity.canonical_name}\n${facts.join('\n')}`)];
+}
+
+function observationRow(obs: ObsIndexRow): SearchRow {
+  return [obs.obs_id, obs.scope, obs.type, obs.actor_id, obs.observed_at, obs.captured_at, obs.source_app,
+    obs.source_id, obs.source_ref, obs.sensitive ? 1 : 0, obs.status, obs.freshness, obs.content,
+    supplementalTerms(obs.content)];
+}
+
 /** The parts of a page that search reads. */
 interface PageToIndex {
   envelope: { entity_id: string; entity: string };
@@ -261,7 +288,6 @@ export class SearchIndex {
   private stmtLegacyDeleteFtsByObsId?: Database.Statement;
   private stmtRemoveObsMetaByScope?: Database.Statement;
   private stmtGetObservationFreshness?: Database.Statement;
-  private stmtRemoveClaimsByScope?: Database.Statement;
 
   constructor(dbPath: string) {
     if (dbPath !== ':memory:') ensurePrivateDirectory(dirname(dbPath));
@@ -301,6 +327,55 @@ export class SearchIndex {
     this.db.exec(OBSERVATION_META_SCHEMA);
     this.db.exec('DROP TABLE IF EXISTS observation_freshness');
     secureSearchTables(this.db, Boolean(existing));
+  }
+
+  /**
+   * Make a table hold exactly `rows`, writing only what differs. Secure deletion
+   * makes each removed row expensive, and most rows are the same at every open.
+   * The first column identifies a row. Rows that are not in `rows` are removed
+   * when `isStale` says so. Returns the rowid of each row by its id.
+   */
+  private syncRows(
+    table: string, columns: string[], rows: SearchRow[], isStale: (id: string) => boolean, scope?: string,
+  ): Map<string, number | bigint> {
+    const wanted = new Map(rows.map(row => [row[0] as string, row]));
+    const kept = new Map<string, number | bigint>();
+    const outdated: Array<number | bigint> = [];
+    const existing = this.db.prepare(
+      `SELECT rowid, ${columns.join(', ')} FROM ${table}${scope === undefined ? '' : ' WHERE scope = ?'}`,
+    ).raw().iterate(...(scope === undefined ? [] : [scope])) as IterableIterator<SearchRow>;
+    for (const [rowid, ...values] of existing) {
+      const id = values[0] as string;
+      const row = wanted.get(id);
+      if (row && !kept.has(id) && row.every((value, i) => value === values[i])) kept.set(id, rowid as number);
+      else if (row || isStale(id)) outdated.push(rowid as number);
+    }
+    const remove = this.db.prepare(`DELETE FROM ${table} WHERE rowid = ?`);
+    for (const rowid of outdated) remove.run(rowid);
+    const insert = this.db.prepare(
+      `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+    );
+    for (const [id, row] of wanted) if (!kept.has(id)) kept.set(id, insert.run(...row).lastInsertRowid);
+    return kept;
+  }
+
+  /** Bring the entity rows up to date. `removed` ids go; other rows stay unless `dropOthers`. */
+  syncEntityRows(rows: SearchRow[], removed: ReadonlySet<string>, dropOthers = false): void {
+    this.db.transaction(() => {
+      this.syncRows('search_index', PAGE_COLUMNS, rows, id => dropOthers || removed.has(id));
+    })();
+  }
+
+  /** Make the raw window hold exactly these observations, with the freshness each row gives. */
+  syncObservations(observations: ObsIndexRow[]): void {
+    this.db.transaction(() => {
+      const rowids = this.syncRows('observation_search_index', OBSERVATION_COLUMNS,
+        observations.map(observationRow), () => true);
+      this.db.exec('DELETE FROM observation_meta');
+      const insert = this.db.prepare(
+        'INSERT OR REPLACE INTO observation_meta (obs_id, fts_rowid, scope, freshness) VALUES (?, ?, ?, ?)');
+      for (const obs of observations) insert.run(obs.obs_id, rowids.get(obs.obs_id), obs.scope, obs.freshness);
+    })();
   }
 
   /** Index or re-index a compiled page */
@@ -558,22 +633,7 @@ export class SearchIndex {
          source_app, source_id, source_ref, sensitive, status, freshness, content, match_terms)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const inserted = insert.run(
-      obs.obs_id,
-      obs.scope,
-      obs.type,
-      obs.actor_id,
-      obs.observed_at,
-      obs.captured_at,
-      obs.source_app,
-      obs.source_id,
-      obs.source_ref,
-      obs.sensitive ? 1 : 0,
-      obs.status,
-      obs.freshness,
-      obs.content,
-      supplementalTerms(obs.content),
-    );
+    const inserted = insert.run(...observationRow(obs));
     const upsertMeta = this.stmtUpsertObservationMeta
       ??= this.db.prepare(`
         INSERT INTO observation_meta (obs_id, fts_rowid, scope, freshness)
@@ -709,37 +769,8 @@ export class SearchIndex {
     this.db.exec('DELETE FROM observation_meta');
   }
 
-  /**
-   * Index an entity directly from its L1 claims — no L2 CompiledPage needed.
-   * This is the key decoupling: L3 search stays current even if L2 synthesis
-   * fails or times out.
-   */
-  indexEntityFromClaims(entity: Entity, claims: Claim[]): void {
-    // Build searchable text from claim predicates + object values
-    const claimTexts = claims.map(c => {
-      const objStr = typeof c.object.value === 'string'
-        ? c.object.value
-        : JSON.stringify(c.object.value);
-      return `${c.predicate}: ${objStr}`;
-    });
-    const content = `${entity.canonical_name}\n${claimTexts.join('\n')}`;
-
-    // Delete old entry
-    this.db.prepare("DELETE FROM search_index WHERE entity_id = ?").run(entity.id);
-
-    // Insert fresh
-    this.db.prepare(`
-      INSERT INTO search_index (entity_id, entity_name, scope, content)
-      VALUES (?, ?, ?, ?)
-    `).run(entity.id, entity.canonical_name, entity.scope, searchable(content));
-  }
-
   indexClaim(claimId: string, subjectName: string, scope: string, content: string): void {
-    this.db.prepare("DELETE FROM search_index WHERE entity_id = ?").run(claimId);
-    this.db.prepare(`
-      INSERT INTO search_index (entity_id, entity_name, scope, content)
-      VALUES (?, ?, ?, ?)
-    `).run(claimId, subjectName, scope, searchable(content));
+    this.syncEntityRows([[claimId, subjectName, scope, searchable(content)]], new Set());
   }
 
   /**
@@ -749,21 +780,11 @@ export class SearchIndex {
    * without rebuilding the whole claim index.
    */
   indexSingleClaim(claim: Claim): void {
-    const content = typeof claim.object.value === 'string'
-      ? claim.object.value
-      : JSON.stringify(claim.object.value);
     this.db.prepare('DELETE FROM claim_search_index WHERE claim_id = ?').run(claim.id);
     this.db.prepare(`
       INSERT INTO claim_search_index (claim_id, entity_id, entity_name, scope, predicate, content)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      claim.id,
-      claim.subject_id,
-      claim.subject_name,
-      claim.scope,
-      claim.predicate,
-      searchable(`${claim.subject_name}\n${claim.predicate}: ${content}`),
-    );
+    `).run(...claimRow(claim));
   }
 
   /**
@@ -782,54 +803,17 @@ export class SearchIndex {
     `);
     this.db.transaction(() => {
       for (const claim of claims) {
-        const content = typeof claim.object.value === 'string'
-          ? claim.object.value
-          : JSON.stringify(claim.object.value);
         del.run(claim.id);
-        insert.run(
-          claim.id,
-          claim.subject_id,
-          claim.subject_name,
-          claim.scope,
-          claim.predicate,
-          searchable(`${claim.subject_name}\n${claim.predicate}: ${content}`),
-        );
+        insert.run(...claimRow(claim));
       }
     })();
   }
 
   /** Replace the claim-granular index for one scope, or for the whole store. */
   replaceClaimIndex(claims: Claim[], scope?: string): void {
-    const insert = this.stmtInsertClaimRow
-      ??= this.db.prepare(`
-      INSERT INTO claim_search_index
-        (claim_id, entity_id, entity_name, scope, predicate, content)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    const replace = this.db.transaction(() => {
-      if (scope) {
-        const remove = this.stmtRemoveClaimsByScope
-          ??= this.db.prepare('DELETE FROM claim_search_index WHERE scope = ?');
-        remove.run(scope);
-      } else {
-        this.db.exec('DELETE FROM claim_search_index');
-      }
-
-      for (const claim of claims) {
-        const content = typeof claim.object.value === 'string'
-          ? claim.object.value
-          : JSON.stringify(claim.object.value);
-        insert.run(
-          claim.id,
-          claim.subject_id,
-          claim.subject_name,
-          claim.scope,
-          claim.predicate,
-          searchable(`${claim.subject_name}\n${claim.predicate}: ${content}`),
-        );
-      }
-    });
-    replace();
+    this.db.transaction(() => {
+      this.syncRows('claim_search_index', CLAIM_COLUMNS, claims.map(claimRow), () => true, scope);
+    })();
   }
 
   /** Clear all indexed content */
@@ -869,8 +853,9 @@ export class SearchIndex {
  *
  * Returns the number of entities indexed.
  */
-export function syncSearchFromClaims(store: ClaimStore, searchIndex: SearchIndex, scope?: string): number {
-  const entities = store.getAllEntities(scope);
+export function syncSearchFromClaims(
+  store: ClaimStore, searchIndex: SearchIndex, scope?: string, dropOthers = false,
+): number {
   // Statuses that stay in the working index. A contested claim is unresolved,
   // not non-current: dropping it from the index is what made recall answer a
   // disagreement with silence (P0-2). Superseded/retracted claims are history —
@@ -879,46 +864,39 @@ export function syncSearchFromClaims(store: ClaimStore, searchIndex: SearchIndex
   const indexable = store.getAllClaims(scope)
     .filter(claim => claim.status !== 'superseded' && claim.status !== 'retracted');
   searchIndex.replaceClaimIndex(indexable, scope);
-  let indexed = 0;
-  const indexedEntityIds = new Set<string>();
-
-  for (const entity of entities) {
-    const claims = indexable
-      .filter(c => c.subject_id === entity.id && c.status === 'active');
-    if (claims.length === 0) {
-      // All claims retracted/superseded/stale — drop the entity from the index
-      // so forgotten (and possibly sensitive) content stops being searchable
-      // and the entity can't resurface in query results.
-      searchIndex.removePage(entity.id);
-      continue;
-    }
-
-    searchIndex.indexEntityFromClaims(entity, claims);
-    indexedEntityIds.add(entity.id);
-    indexed++;
-  }
-
+  const active = new Map<string, Claim[]>();
   for (const claim of indexable) {
-    if (indexedEntityIds.has(claim.subject_id)) continue;
     if (claim.status !== 'active') continue;
-
-    const objStr = typeof claim.object.value === 'string'
-      ? claim.object.value
-      : JSON.stringify(claim.object.value);
-    const content = `${claim.subject_name}\n${claim.predicate}: ${objStr}`;
-
-    searchIndex.indexClaim(claim.id, claim.subject_name, claim.scope, content);
-    indexed++;
+    const claims = active.get(claim.subject_id);
+    if (claims) claims.push(claim);
+    else active.set(claim.subject_id, [claim]);
   }
 
-  return indexed;
+  const rows: SearchRow[] = [];
+  const removed = new Set<string>();
+  for (const entity of store.getAllEntities(scope)) {
+    const claims = active.get(entity.id);
+    // All claims retracted/superseded/stale — drop the entity from the index
+    // so forgotten (and possibly sensitive) content stops being searchable
+    // and the entity can't resurface in query results.
+    if (claims) rows.push(entityRow(entity, claims));
+    else removed.add(entity.id);
+    active.delete(entity.id);
+  }
+  // Claims whose entity is not listed here are found under their own id.
+  for (const claim of [...active.values()].flat()) {
+    rows.push([claim.id, claim.subject_name, claim.scope,
+      searchable(`${claim.subject_name}\n${claim.predicate}: ${objectText(claim)}`)]);
+  }
+  searchIndex.syncEntityRows(rows, removed, dropOthers);
+  return rows.length;
 }
 
 /**
  * Sync the raw-observation FTS index from the evidence JSONL.
  *
- * Regenerable artifact (spec §10a rebuild-equivalence): wipe and rebuild from
- * the canonical log, with effective status pulled from Layer 0 so terminal
+ * Regenerable artifact (spec §10a rebuild-equivalence): the result equals a wipe
+ * and rebuild from the canonical log, but unchanged rows are kept, with effective status pulled from Layer 0 so terminal
  * (tombstoned/redacted/rejected/quarantined) observations never appear in the
  * raw window, and freshness defaulted to 'unverified' (compile-queue state
  * re-applies EXTRACTED/FAILED labels afterwards — the JSONL has no freshness
@@ -931,19 +909,14 @@ export function syncObservationsFromEvidence(
   layer0: Layer0Index,
   searchIndex: SearchIndex,
 ): number {
-  searchIndex.clearObservations();
   const rows: ObsIndexRow[] = [];
-  let indexed = 0;
   for (const obs of readAll(evidenceDir)) {
     const effectiveStatus = layer0.getEffectiveStatus(obs.id) ?? obs.status;
     if (effectiveStatus !== 'accepted') continue;
     rows.push(observationToIndexRow(obs, { status: effectiveStatus }));
-    indexed++;
   }
-  // One transaction for the whole rebuild — per-row FTS inserts (no batching)
-  // measured ~1.3ms/row, making a 50k open cost ~65s (see §11.2 re-run).
-  searchIndex.indexObservations(rows);
-  return indexed;
+  searchIndex.syncObservations(rows);
+  return rows.length;
 }
 
 // unicode61 (the porter tokenizer's base) treats whole Han/Kana sentences
