@@ -3,7 +3,6 @@
 > [!IMPORTANT]
 > This is the original TypeScript implementation, versions 0.x. **For new projects, use [Smartware 2](https://github.com/technodotventures/smartware).** Already on 0.8? See [how to move](https://github.com/technodotventures/smartware/blob/main/docs/MIGRATING-FROM-0.8.md).
 
-[![CI](https://github.com/technodotventures/smartware-legacy/actions/workflows/ci.yml/badge.svg)](https://github.com/technodotventures/smartware-legacy/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/smartware)](https://www.npmjs.com/package/smartware)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
@@ -58,6 +57,7 @@ Nothing is sent to an outside model unless you [set one up](docs/overview.md#opt
 - [Embedding it in a SaaS app](docs/integration/saas-integration.md)
 - [Retrieval](docs/retrieval.md), [compatibility](docs/compatibility.md) and [conformance](docs/conformance-status.md)
 
-To send a fix, read the [contributing guide](CONTRIBUTING.md). Report vulnerabilities [privately](SECURITY.md).
+To send a fix, read the [contributing guide](CONTRIBUTING.md) and [verification requirements](VERIFY.md).
+Report vulnerabilities [privately](SECURITY.md).
 
 [Apache-2.0](LICENSE). The license doesn't cover the Smartware name or marks, except to say where the work came from. Built by [Techno Ventures](https://techno.ventures).

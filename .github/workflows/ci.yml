@@ -1,10 +1,8 @@
-name: Smartware gate
+name: Smartware Node compatibility
 
+# Retained for explicit compatibility checks only. Techno Dev verifies commits for main.
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
