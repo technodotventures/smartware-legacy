@@ -36,21 +36,9 @@ import {
   readPageFile,
   writeEnvelopeIntoBody,
 } from '../layer2/envelope.js';
+import { writePrivateFileDurable } from '../storage/private-fs.js';
 import fs from 'fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-
-function writeFileAtomic(filePath: string, content: string): void {
-  const temporary = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  const fd = fs.openSync(temporary, 'wx', 0o600);
-  try {
-    fs.writeFileSync(fd, content, 'utf8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(temporary, filePath);
-}
 
 function listMarkdownFiles(root: string): string[] {
   if (!fs.existsSync(root)) return [];
@@ -368,7 +356,7 @@ export async function handleEndorse(
   }
   const pageAlreadyWritten = fs.readFileSync(params.page_path, 'utf8') === pageContent;
   if (!pageAlreadyWritten) {
-    writeFileAtomic(params.page_path, pageContent);
+    writePrivateFileDurable(params.page_path, pageContent);
     commitHooks?.afterPage?.();
   }
 

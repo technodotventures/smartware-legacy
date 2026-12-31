@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { ulid } from 'ulid';
 
@@ -16,7 +15,7 @@ import {
 } from '../layer0/types.js';
 import { iterAllClaimVersions, type ClaimVersionRecord } from '../layer1/jsonl.js';
 import type { OpType } from '../ops_log/types.js';
-import { ensurePrivateDirectory, writePrivateFile } from '../storage/private-fs.js';
+import { ensurePrivateDirectory, renameWithRetry, writePrivateFile } from '../storage/private-fs.js';
 
 export type DreamPhaseOutcome = 'clean' | 'findings' | 'error' | 'skipped';
 
@@ -255,7 +254,7 @@ function persistReport(reportDir: string, report: DreamResult): string {
   const tmpPath = `${reportPath}.tmp`;
   const persisted = { ...report, report_path: reportPath };
   writePrivateFile(tmpPath, `${JSON.stringify(persisted, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, reportPath);
+  renameWithRetry(tmpPath, reportPath);
   return reportPath;
 }
 

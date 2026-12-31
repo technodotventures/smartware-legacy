@@ -15,7 +15,7 @@ import { confidenceToBucket, epistemicToTag, type EpistemicLabel } from '../laye
 import { replayCatchUp } from '../layer1/replay.js';
 import { resetEntityTelemetry, getEntityMergeLog, getNewEntityLog } from '../layer1/entities.js';
 import { extractDeterministic } from '../extraction/deterministic.js';
-import { extractClaimsLLM, compileMarkdownLLM } from '../extraction/llm.js';
+import { compileMarkdownLLM, LLMRequestError, mayUseLLM, type LLMRefusal, type LLMUse } from '../extraction/llm.js';
 import type { SmartwareConfig } from '../config.js';
 import type { Frontmatter, CompiledPage, CompilationAudit, CompileTelemetry, EntityMerge, PageEnvelope, PageNotice } from './types.js';
 import { PAGE_CATEGORY_DIRS } from './paths.js';
@@ -59,7 +59,7 @@ function stripUserMetadataForExtraction(value: unknown): unknown {
 export interface CompileOptions {
   scope?: string;
   entityId?: string;
-  useLLM?: boolean;
+  useLLM?: LLMUse;
   /**
    * §11.2b re-scope: observations already parsed by the caller (reflect
    * production). Without it, compile() re-reads the whole evidence JSONL in
@@ -166,7 +166,7 @@ export async function compile(
 
   // ── Stage 5: COMPILE ────────────────────────────────────────────────────
   const stageCompileStart = Date.now();
-  await ensureGitRepo(wikiDir);
+  const keepsHistory = await ensureGitRepo(wikiDir);
   // PR-6 / A5: ensure the spec-shaped category directories exist before
   // writing pages. Safe to call every compile (idempotent).
   ensureCategoryDirs(wikiDir);
@@ -181,6 +181,7 @@ export async function compile(
   let llmSynthesisAttempted = 0;
   let llmSynthesisFailed = 0;
   let llmSynthesisSkippedSensitive = 0;
+  let llmRefusal: LLMRefusal | undefined;
 
   for (const entity of entities) {
     const claims = store.getClaimsBySubject(entity.id, 'active').filter(c => c.scope === entity.scope);
@@ -191,40 +192,6 @@ export async function compile(
       ? claims.reduce((sum, c) => sum + c.confidence, 0) / claims.length
       : 0;
     const epistemic = mostConfidentEpistemic(claims);
-
-    // Generate resolutions
-    let oneliner: string;
-    let paragraph: string;
-    let fullPage: string;
-
-    const llmConfigured = options.useLLM === true && config.llm.provider !== 'none';
-    if (llmConfigured && sensitive) llmSynthesisSkippedSensitive++;
-    let usedLLM = false;
-    if (llmConfigured && !sensitive) {
-      llmSynthesisAttempted++;
-      try {
-        const llmResult = await compileMarkdownLLM(
-          entity.canonical_name,
-          entity.type,
-          claims.map(c => ({ predicate: c.predicate, object: c.object, epistemic: c.epistemic, confidence: c.confidence })),
-          null,
-          config,
-        );
-        oneliner = llmResult.oneliner;
-        paragraph = llmResult.paragraph;
-        fullPage = llmResult.fullPage;
-        usedLLM = true;
-      } catch {
-        llmSynthesisFailed++;
-        oneliner = buildOneliner(entity, claims);
-        paragraph = buildParagraph(entity, claims);
-        fullPage = buildFullPage(entity, claims);
-      }
-    } else {
-      oneliner = buildOneliner(entity, claims);
-      paragraph = buildParagraph(entity, claims);
-      fullPage = buildFullPage(entity, claims);
-    }
 
     const categoryDir = categoryDirForEntity(entity);
     const category = pageCategoryForDir(categoryDir) ?? 'concept';
@@ -238,11 +205,75 @@ export async function compile(
     // only the derived cached region (Evidence Timeline + envelope), `updated` and
     // `supporting_claims` are agent-maintained (§9). `Read` the page in *either* shape so a
     // tree that predates ADR-0013 → D2 is upgraded in place.
-    const existingPage = fs.existsSync(pagePath)
-      ? readPageFile(fs.readFileSync(pagePath, 'utf-8'))
-      : null;
+    const existingRaw = fs.existsSync(pagePath) ? fs.readFileSync(pagePath, 'utf-8') : null;
+    const existingPage = existingRaw === null ? null : readPageFile(existingRaw);
     const isUserPage = existingPage?.frontmatter['author'] === 'user';
     const existingEnvelope = existingPage?.envelope ?? null;
+
+    // The compile envelope is implementation mechanics, not page vocabulary: it renders into
+    // the derived cached region below rather than into the published frontmatter
+    // (ADR-0013 → D2).
+    const envelopeFor = (compiledAt: string, model: string | undefined): PageEnvelope => ({
+      compiled_at: compiledAt,
+      compiled_by: 'smartware-compiler',
+      entity_id: entity.id,
+      entity: entity.canonical_name,
+      type: entity.type,
+      sensitive,
+      source_observation_ids: sourceObservationIds,
+      supersedes: [],
+      related: [],
+      ...(model ? { model } : {}),
+      // Endorsement-recovery metadata is durable state about a warranted action, not a compile
+      // artifact: a later recompile carries it forward instead of erasing it.
+      ...(existingEnvelope?.endorsement_operation_id ? { endorsement_operation_id: existingEnvelope.endorsement_operation_id } : {}),
+      ...(existingEnvelope?.endorsed_by ? { endorsed_by: existingEnvelope.endorsed_by } : {}),
+      ...(existingEnvelope?.endorsed_at ? { endorsed_at: existingEnvelope.endorsed_at } : {}),
+    });
+
+    // A model wrote this page from exactly these claims. Asking it again costs money and says the
+    // same, and local rules would write a poorer page.
+    if (existingRaw !== null && existingEnvelope?.model && existingPage?.frontmatter['scope'] === entity.scope
+      && existingRaw.endsWith(buildEvidenceTimeline(claims, envelopeFor(existingEnvelope.compiled_at, existingEnvelope.model)) + '\n')) {
+      searchIndex?.indexPage({ envelope: existingEnvelope, frontmatter: { scope: entity.scope }, raw: existingRaw });
+      continue;
+    }
+
+    // Generate resolutions
+    let oneliner: string;
+    let paragraph: string;
+    let fullPage: string;
+
+    const llmConfigured = config.llm.provider !== 'none' && mayUseLLM(options.useLLM);
+    if (llmConfigured && sensitive) llmSynthesisSkippedSensitive++;
+    let usedLLM = false;
+    if (llmConfigured && !sensitive && !llmRefusal) {
+      llmSynthesisAttempted++;
+      try {
+        const llmResult = await compileMarkdownLLM(
+          entity.canonical_name,
+          entity.type,
+          claims.map(c => ({ predicate: c.predicate, object: c.object, epistemic: c.epistemic, confidence: c.confidence })),
+          null,
+          config,
+        );
+        oneliner = llmResult.oneliner;
+        paragraph = llmResult.paragraph;
+        fullPage = llmResult.fullPage;
+        usedLLM = true;
+      } catch (error) {
+        llmSynthesisFailed++;
+        // The next page would be turned away as well.
+        if (error instanceof LLMRequestError && error.refusal) llmRefusal = error.refusal;
+        oneliner = buildOneliner(entity, claims);
+        paragraph = buildParagraph(entity, claims);
+        fullPage = buildFullPage(entity, claims);
+      }
+    } else {
+      oneliner = buildOneliner(entity, claims);
+      paragraph = buildParagraph(entity, claims);
+      fullPage = buildFullPage(entity, claims);
+    }
 
     const frontmatter: Frontmatter = {
       title: entity.canonical_name,
@@ -279,28 +310,7 @@ export async function compile(
       frontmatter.aliases = toStringArray(existingFm['aliases']);
     }
 
-    // The compile envelope is implementation mechanics, not page vocabulary: it renders into
-    // the derived cached region below rather than into the published frontmatter
-    // (ADR-0013 → D2).
-    const envelope: PageEnvelope = {
-      compiled_at: now,
-      compiled_by: 'smartware-compiler',
-      entity_id: entity.id,
-      entity: entity.canonical_name,
-      type: entity.type,
-      sensitive,
-      source_observation_ids: sourceObservationIds,
-      supersedes: [],
-      related: [],
-    };
-    if (usedLLM) envelope.model = config.llm.model;
-    // Endorsement-recovery metadata is durable state about a warranted action, not a compile
-    // artifact: a later recompile carries it forward instead of erasing it.
-    if (existingEnvelope?.endorsement_operation_id) {
-      envelope.endorsement_operation_id = existingEnvelope.endorsement_operation_id;
-    }
-    if (existingEnvelope?.endorsed_by) envelope.endorsed_by = existingEnvelope.endorsed_by;
-    if (existingEnvelope?.endorsed_at) envelope.endorsed_at = existingEnvelope.endorsed_at;
+    const envelope = envelopeFor(now, usedLLM ? config.llm.model : undefined);
 
     // ── Stage 6: VERIFY — two-region page + voice protection ────────────
     const evidenceTimeline = buildEvidenceTimeline(claims, envelope);
@@ -348,7 +358,7 @@ export async function compile(
   // Git commit
   const stageVerifyStart = Date.now();
   let gitSha: string | undefined;
-  if (pages.length > 0) {
+  if (keepsHistory && pages.length > 0) {
     const msg = buildCommitMessage('wiki', pages.length, audit.reduce((s, a) => s + a.claims_contested, 0));
     const commit = await commitWikiChanges(wikiDir, msg, changedFiles);
     gitSha = commit?.sha;
@@ -378,6 +388,7 @@ export async function compile(
     llm_synthesis_attempted: llmSynthesisAttempted,
     llm_synthesis_failed: llmSynthesisFailed,
     llm_synthesis_skipped_sensitive: llmSynthesisSkippedSensitive,
+    ...(llmRefusal ? { llm_refusal: llmRefusal } : {}),
   };
 
   return { pages, audit, telemetry, gitSha };

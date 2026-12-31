@@ -11,12 +11,12 @@
 > canonical state; if it disagrees with a canonical source, this file is wrong.
 > A fresh agent should be able to read this file alone and know where the project is.
 
-**Branch:** `fix/retry-extraction-0.8.3` · **Trunk:** `main`
-**Version:** 0.8.3 · **Spec:** smartware-spec-v1.6.16.md · **Protocol:** smartware-protocol-v0.5.0.md · **Schemas:** v0.4.2, v0.5.0, v0.5.1
+**Branch:** `release/0.8.4` · **Trunk:** `main`
+**Version:** 0.8.4 · **Spec:** smartware-spec-v1.6.16.md · **Protocol:** smartware-protocol-v0.5.0.md · **Schemas:** v0.4.2, v0.5.0, v0.5.1
 
 ## Declared (human-owned; the only non-derived block)
 
-> ⚠️ **STALE** — declared 108 days ago (limit 21d). Re-validate `docs/substrate.json` before trusting the lines below.
+> ⚠️ **STALE** — declared 111 days ago (limit 21d). Re-validate `docs/substrate.json` before trusting the lines below.
 
 - **Mission:** One memory for every app and agent: an open, user-owned memory protocol with provenance, bitemporal truth, policy-first retrieval, and deterministic fallback. Reference implementation in TypeScript, local-first, SQLite + JSONL + compiled Markdown.
 - **Phase:** 0.7.0 release cut on release/coffee-v050-surface (PR #3, open, pending human merge). Retention + consolidation landed via #4, closing the ADR-0001 / ADR-0002 archive loop. feature/retention-expiry carries 6 further commits (owner sign-off freezing Tier-1 invariants, HQ competitive corpus entry) awaiting their own PR.
@@ -68,8 +68,9 @@
 | [0021](adr/0021-coffee-reference-adapter.md) | ADR-0021 — Coffee reference adapter: public-surface ports, settle-before-write, and a deterministic local proof | (no status line) |  |
 | [0022](adr/0022-coffee-company-brain-acceptance-gate.md) | ADR-0022 — Coffee company-brain acceptance gate: the packaged artifact, a six-business fixture, and the surface it forced | (no status line) |  |
 | [0023](adr/0023-which-schema-covers-the-l0-record-and-the-l2-page-frontmatter.md) | `observation.schema.json` covers the wire observation, not the L0 record; the compiled L2 page frontmatter must conform to `page-frontmatter.schema.json` | Proposed — the two fixes this record decides are owner-gated (one publishes a record surface, the other changes an L2 artifact a core verb reads). The boundary statement in `schemas/v0.5.0/README.md` and the boundary-pinning tests shipped with this ADR move **no** published schema byte. | 2026-09-15 |
+| [0024](adr/0024-page-history-in-git-is-optional.md) | Page history in Git is optional | Proposed | 2026-12-29 |
 
-**Pending decision:** 0001 (ADR-0001 — Retention, Expiry & Archival), 0011 (ADR-0011 — `claim.schema.json` describes the L1 record, so the extraction materialization block is enumerated in it), 0015 (ADR 0015 — Host-registered lanes are not v0.5.0 scopes, and the substrate has exactly one ActorId), 0017 (ADR 0017 — A canonical claim log written before ADR-0016 is repaired by an offline, L0-derived, append-only pass (an out-of-band migration, not a protocol verb)), 0018 (ADR 0018 — A matched `operation_id` returns the recorded result: REFLECT replay writes nothing), 0023 (ADR 0023 — `observation.schema.json` covers the wire observation, not the L0 record; the compiled L2 page frontmatter must conform to `page-frontmatter.schema.json`)
+**Pending decision:** 0001 (ADR-0001 — Retention, Expiry & Archival), 0011 (ADR-0011 — `claim.schema.json` describes the L1 record, so the extraction materialization block is enumerated in it), 0015 (ADR 0015 — Host-registered lanes are not v0.5.0 scopes, and the substrate has exactly one ActorId), 0017 (ADR 0017 — A canonical claim log written before ADR-0016 is repaired by an offline, L0-derived, append-only pass (an out-of-band migration, not a protocol verb)), 0018 (ADR 0018 — A matched `operation_id` returns the recorded result: REFLECT replay writes nothing), 0023 (ADR 0023 — `observation.schema.json` covers the wire observation, not the L0 record; the compiled L2 page frontmatter must conform to `page-frontmatter.schema.json`), 0024 (ADR 0024 — Page history in Git is optional)
 
 ## Verification state
 
@@ -80,7 +81,7 @@
 
 ## Health
 
-- ⚠️ declared block is STALE (108d old, limit 21d)
+- ⚠️ declared block is STALE (111d old, limit 21d)
 - ⚠️ kanban board not reachable — board database not found at /opt/data/kanban/boards/smartware/kanban.db
 
 ## Canonical index

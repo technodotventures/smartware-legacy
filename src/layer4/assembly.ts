@@ -3,7 +3,7 @@
 import type { ClaimStore } from '../layer1/store.js';
 import type { Claim, EpistemicTag } from '../layer1/types.js';
 import {
-  searchQueryTerms,
+  searchQueryWords,
   type ClaimSearchResult,
   type SearchResult,
 } from '../layer3/search.js';
@@ -193,7 +193,7 @@ function historicalClaimSearch(
   query: string,
   scope: string,
 ): ClaimSearchResult[] {
-  const terms = searchQueryTerms(query);
+  const terms = searchQueryWords(query);
   if (terms.length === 0) return [];
   return claims
     .filter(claim => claim.scope === scope)

@@ -26,7 +26,6 @@ import {
   openSync,
   readFileSync,
   readdirSync,
-  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -43,6 +42,7 @@ import type {
   EpistemicTag,
 } from './types.js';
 import type { TypedValue } from '../layer0/types.js';
+import { renameWithRetry } from '../storage/private-fs.js';
 import { backfillClaimVersion } from './migration.js';
 
 /**
@@ -246,7 +246,7 @@ export function purgeClaimVersionsByScope(dataDir: string, scope: string): numbe
     } finally {
       closeSync(fd);
     }
-    renameSync(tempPath, filePath);
+    renameWithRetry(tempPath, filePath);
     removed += fileRemoved;
   }
   return removed;

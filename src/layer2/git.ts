@@ -1,11 +1,34 @@
-// Layer 2 — Git commit on compile
+// Layer 2 — Version history of the compiled pages, kept in Git when the computer has it
 
 import { simpleGit, type SimpleGit } from 'simple-git';
+import { execFile } from 'node:child_process';
 import fs from 'fs';
 import path from 'path';
+import { promisify } from 'node:util';
 
-export async function ensureGitRepo(wikiDir: string): Promise<void> {
-  if (!fs.existsSync(path.join(wikiDir, '.git'))) {
+const run = promisify(execFile);
+
+/**
+ * macOS ships a stand-in at /usr/bin/git that opens an "install developer tools" window each
+ * time it runs without them. Ask xcode-select first, which answers without a window.
+ */
+async function isInstallPrompt(): Promise<boolean> {
+  if (process.platform !== 'darwin') return false;
+  const found = (process.env['PATH'] ?? '').split(path.delimiter)
+    .map(dir => path.join(dir, 'git'))
+    .find(file => fs.existsSync(file));
+  if (found !== '/usr/bin/git') return false;
+  return run('xcode-select', ['-p']).then(() => false, () => true);
+}
+
+/**
+ * Prepare the page history. It is optional: pages are written before they are committed, and
+ * neither the evidence nor the claims depend on it. Returns false when Git is missing or refuses.
+ */
+export async function ensureGitRepo(wikiDir: string): Promise<boolean> {
+  if (await isInstallPrompt()) return false;
+  if (fs.existsSync(path.join(wikiDir, '.git'))) return true;
+  try {
     const git: SimpleGit = simpleGit(wikiDir);
     await git.init();
     await git.addConfig('user.name', 'Smartware');
@@ -16,6 +39,9 @@ export async function ensureGitRepo(wikiDir: string): Promise<void> {
       await git.add('.');
       await git.commit('smartware: initial wiki');
     }
+    return true;
+  } catch {
+    return false;
   }
 }
 

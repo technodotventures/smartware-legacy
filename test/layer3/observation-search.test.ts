@@ -276,4 +276,60 @@ describe('multilingual recall', () => {
     })));
     expect(searchIndex.searchObservations('你好世界和平', 'personal')).toEqual([]);
   });
+  it.each([
+    ['我最喜欢的颜色是蓝色', '我喜欢什么颜色？', ['喜欢', '颜色']],
+    ['私は東京に住んでいます。', '私はどこに住んでいますか', ['住']],
+    ['ฉันอาศัยอยู่ที่เชียงใหม่', 'ฉันอาศัยอยู่ที่ไหน', ['อาศัย']],
+    ['저는 서울에 살아요', '서울은 어때요?', ['서울']],
+  ])('answers from %s the question %s', (body, question, words) => {
+    const note = makeObservation({ content: { format: 'text/plain', body } });
+    searchIndex.indexObservation(observationToIndexRow(note));
+    searchIndex.indexObservation(observationToIndexRow(makeObservation()));
+    expect(searchIndex.searchObservations(question, 'personal', { match: 'any' }))
+      .toMatchObject([{ obs_id: note.id, matched_terms: words }]);
+    searchIndex.indexClaim('claim-one', 'Test', 'personal', body);
+    searchIndex.indexClaim('claim-two', 'Test', 'personal', 'needle alpha beta');
+    expect(searchIndex.search(question, 'personal')).toMatchObject([{ entity_id: 'claim-one' }]);
+  });
+  it.each([
+    ['จังหวัดเชียงใหม่สวยมาก', 'เชียงใหม่'],
+    ['저는 서울에 살아요', '서울'],
+  ])('finds %s by %s although the word is written onto its neighbours', (body, query) => {
+    const note = makeObservation({ content: { format: 'text/plain', body } });
+    searchIndex.indexObservation(observationToIndexRow(note));
+    expect(searchIndex.searchObservations(query, 'personal')).toMatchObject([{ obs_id: note.id }]);
+  });
+});
+
+describe('searching for any word', () => {
+  const note = (id: string, body: string, day: number, overrides: Partial<Observation> = {}) => {
+    const made = makeObservation({ id, content: { format: 'text/plain', body }, ...overrides });
+    made.source.observed_at = `2026-07-0${day}T00:00:00.000Z`;
+    searchIndex.indexObservation(observationToIndexRow(made));
+  };
+  beforeEach(() => {
+    note('obs_two', 'Priya chose Postgres', 1);
+    note('obs_new', 'Postgres costs more now', 3);
+    note('obs_old', 'We moved to Postgres', 2);
+    note('obs_other', 'Lunch at noon', 4);
+    note('obs_private', 'Priya salary', 5, { visibility: 'private' });
+    note('obs_elsewhere', 'Priya uses Postgres', 6, { scope: 'workspace' });
+  });
+  const found = (options = {}) => searchIndex.searchObservations('Did Priya pick Postgres?', 'personal', options)
+    .map(hit => [hit.obs_id, hit.matched_terms]);
+
+  it('puts notes with more of the words first, then newer notes, and names the words', () => {
+    expect(found({ match: 'any' })).toEqual([
+      ['obs_two', ['priya', 'postgres']], ['obs_new', ['postgres']], ['obs_old', ['postgres']],
+    ]);
+  });
+  it('applies the limit after that order, and the same filters as a search for all words', () => {
+    expect(found({ match: 'any', limit: 1 })).toEqual([['obs_two', ['priya', 'postgres']]]);
+    expect(found({ match: 'any', includeSensitive: true })[1]).toEqual(['obs_private', ['priya']]);
+    expect(found({ match: 'any', temporalRange: { from: '2026-07-02', to: '2026-07-03' } }))
+      .toEqual([['obs_old', ['postgres']]]);
+  });
+  it('is not the default', () => {
+    expect(found()).toEqual([]);
+  });
 });

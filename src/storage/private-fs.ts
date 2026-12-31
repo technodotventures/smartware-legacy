@@ -44,6 +44,27 @@ function syncDirectory(directory: string): void {
   }
 }
 
+const WINDOWS_LOCK_CODES = new Set(['EACCES', 'EBUSY', 'EPERM']);
+const WINDOWS_RETRY_DELAYS_MS = [20, 50, 100, 200, 400];
+
+/**
+ * `renameSync`, retried for under a second on Windows. Antivirus and the search indexer open new
+ * files for a moment without sharing them, and a rename over such a file fails until they let go.
+ * On other systems these errors are lasting, so they surface at once.
+ */
+export function renameWithRetry(from: string, to: string): void {
+  const delays = process.platform === 'win32' ? WINDOWS_RETRY_DELAYS_MS : [];
+  for (const delay of delays) {
+    try {
+      return renameSync(from, to);
+    } catch (error) {
+      if (!WINDOWS_LOCK_CODES.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+    }
+  }
+  renameSync(from, to);
+}
+
 export function ensurePrivateDirectory(path: string): void {
   mkdirSync(path, { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
   chmodPortable(path, PRIVATE_DIRECTORY_MODE);
@@ -98,9 +119,9 @@ export function writePrivateFileDurable(
     closeSync(fd);
   }
   try {
-    // renameSync is atomic on the same filesystem; the destination keeps the
+    // A rename is atomic on the same filesystem; the destination keeps the
     // temp file's 0o600 mode.
-    renameSync(temporary, path);
+    renameWithRetry(temporary, path);
   } catch (error) {
     try {
       unlinkSync(temporary);

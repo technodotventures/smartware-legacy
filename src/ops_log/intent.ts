@@ -10,13 +10,13 @@ import {
   openSync,
   readFileSync,
   readdirSync,
-  renameSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
+import { renameWithRetry } from '../storage/private-fs.js';
 import { OPERATION_ID_PATTERN } from './types.js';
 
 /** Ownership epoch that prepared an intent (ADR-0010); absent on unfenced writers. */
@@ -618,7 +618,7 @@ export function persistOperationIntent(
   } finally {
     closeSync(fd);
   }
-  renameSync(temporary, destination);
+  renameWithRetry(temporary, destination);
   syncDirectory(directory);
 }
 

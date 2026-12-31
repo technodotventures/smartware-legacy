@@ -55,19 +55,35 @@ export function readFile(evidenceDir: string, date: string): Observation[] {
 }
 
 /**
- * Read all observations from all JSONL files in chronological order.
+ * Read all observations from all JSONL files in chronological order, or only from `fromDate` on.
  */
-export function* readAll(evidenceDir: string): Generator<Observation> {
-  if (!existsSync(evidenceDir)) return;
-  const files = readdirSync(evidenceDir)
-    .filter(f => f.endsWith('.jsonl'))
-    .sort(); // lexicographic = chronological for YYYY-MM-DD
-
-  for (const file of files) {
-    const date = file.replace('.jsonl', '');
-    const obs = readFile(evidenceDir, date);
-    for (const o of obs) yield o;
+export function* readAll(evidenceDir: string, fromDate = ''): Generator<Observation> {
+  for (const date of listDates(evidenceDir)) {
+    if (date >= fromDate) yield* readFile(evidenceDir, date);
   }
+}
+
+/**
+ * Read one observation without parsing the others. `likelyDate` is searched first. A restored
+ * record is in the file of another day, so the rest follow.
+ */
+export function readOne(evidenceDir: string, id: string, likelyDate?: string): Observation | null {
+  const dates = listDates(evidenceDir).filter(date => date !== likelyDate);
+  if (likelyDate) dates.unshift(likelyDate);
+  const mention = JSON.stringify(id);
+  for (const date of dates) {
+    const path = dateToPath(evidenceDir, date);
+    if (!existsSync(path)) continue;
+    const log = readFileSync(path);
+    for (let at = log.indexOf(mention); at >= 0;) {
+      const end = log.indexOf('\n', at);
+      const line = log.toString('utf8', log.lastIndexOf('\n', at) + 1, end < 0 ? undefined : end);
+      const observation = JSON.parse(line) as Observation;
+      if (observation.id === id) return observation;
+      at = end < 0 ? -1 : log.indexOf(mention, end);
+    }
+  }
+  return null;
 }
 
 /**

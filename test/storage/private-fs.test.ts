@@ -7,12 +7,26 @@
 // primitive: content, privacy mode, no residue, and — when the rename cannot
 // complete — a destination that is left exactly as it was.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { writePrivateFileDurable } from '../../src/storage/private-fs.js';
+import { renameWithRetry, writePrivateFileDurable } from '../../src/storage/private-fs.js';
+
+const rename = vi.hoisted(() => ({ failures: [] as string[], calls: 0 }));
+vi.mock('node:fs', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    renameSync(from: string, to: string) {
+      rename.calls++;
+      const code = rename.failures.shift();
+      if (code) throw Object.assign(new Error(`${code}: rename`), { code });
+      actual.renameSync(from, to);
+    },
+  };
+});
 
 describe('writePrivateFileDurable', () => {
   const dirs: string[] = [];
@@ -67,4 +81,41 @@ describe('writePrivateFileDurable', () => {
     expect(fs.readFileSync(path.join(target, 'keep.txt'), 'utf8')).toBe('keep');
     expect(fs.readdirSync(dir)).toEqual(['config.json']);
   });
+});
+
+describe('renameWithRetry', () => {
+  const platform = process.platform;
+
+  function attempt(system: NodeJS.Platform, failures: string[]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-rename-'));
+    const [from, to] = [path.join(dir, 'new'), path.join(dir, 'saved')];
+    fs.writeFileSync(from, 'new');
+    fs.writeFileSync(to, 'old');
+    Object.defineProperty(process, 'platform', { value: system });
+    Object.assign(rename, { failures: [...failures], calls: 0 });
+    try {
+      renameWithRetry(from, to);
+      return { calls: rename.calls, saved: fs.readFileSync(to, 'utf8') };
+    } catch (error) {
+      return { calls: rename.calls, saved: fs.readFileSync(to, 'utf8'), code: (error as NodeJS.ErrnoException).code };
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      rename.failures = [];
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('waits for a Windows scanner to let go of the file', () => {
+    expect(attempt('win32', ['EPERM', 'EACCES', 'EBUSY'])).toEqual({ calls: 4, saved: 'new' });
+  });
+
+  it('reports a lock that lasts and keeps the saved file', () => {
+    expect(attempt('win32', Array.from({ length: 6 }, () => 'EPERM')))
+      .toEqual({ calls: 6, saved: 'old', code: 'EPERM' });
+  });
+
+  it.each([['win32', 'ENOENT'], ['darwin', 'EPERM'], ['linux', 'EACCES']] as const)(
+    'does not repeat a rename on %s that fails with %s', (system, code) => {
+      expect(attempt(system, [code])).toEqual({ calls: 1, saved: 'old', code });
+    });
 });

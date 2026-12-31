@@ -42,10 +42,9 @@ import { readAllOpLogEntries } from '../../src/ops_log/index.js';
 import { saveConfig, type SmartwareConfig } from '../../src/config.js';
 
 const SCOPE = 'client:acme#1';
-// reflect.auto's deterministic path derives its subject name from the scope
-// (`obs.scope.split('/').pop() ?? obs.scope`), and the measured both-surfaces case has the host
-// writing that same subject name. This is the collision under test, not a contrivance: it is
-// what both surfaces produce when the scope has no nesting.
+// reflect.auto's deterministic path takes the subject of a `client:` scope from the scope
+// (`scopeSubject`), and the measured both-surfaces case has the host writing that same subject
+// name. This is the collision under test, not a contrivance.
 const SUBJECT_NAME = SCOPE;
 const ENTITY_ID = 'entity_acme_scope';
 const PREDICATE = 'deadline_is';

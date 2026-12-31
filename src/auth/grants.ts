@@ -1,9 +1,11 @@
 // Auth — Grant table (CRUD, expiry check)
 
+import { isDeepStrictEqual } from 'node:util';
 import { ulid } from 'ulid';
 import type { Grant, SmartwareConfig } from '../config.js';
 import { loadConfig, saveConfig } from '../config.js';
 import type { ActorType } from '../layer0/types.js';
+import { writeRegistryMarkdown } from './registry-md.js';
 
 export type { Grant };
 
@@ -59,6 +61,11 @@ function scopeMatches(pattern: string, target: string): boolean {
   return false;
 }
 
+function saveGrants(dataDir: string, config: SmartwareConfig): void {
+  saveConfig(dataDir, config);
+  writeRegistryMarkdown(dataDir, config);
+}
+
 export function createGrant(
   dataDir: string,
   input: {
@@ -83,7 +90,7 @@ export function createGrant(
     status: 'active',
   };
   config.grants.push(grant);
-  saveConfig(dataDir, config);
+  saveGrants(dataDir, config);
   return grant;
 }
 
@@ -92,8 +99,27 @@ export function revokeGrant(dataDir: string, grantId: string): boolean {
   const grant = config.grants.find(g => g.id === grantId);
   if (!grant) return false;
   grant.status = 'revoked';
-  saveConfig(dataDir, config);
+  saveGrants(dataDir, config);
   return true;
+}
+
+const CHANGEABLE = ['capabilities', 'trusted', 'quarantine', 'expires_at', 'status'] as const;
+
+export type GrantChanges = Partial<Pick<Grant, typeof CHANGEABLE[number]>>;
+
+/** Change a grant and keep its id and creation date. Returns what changed, or null without such a grant. */
+export function updateGrant(dataDir: string, grantId: string, changes: GrantChanges): GrantChanges | null {
+  const config = loadConfig(dataDir);
+  const grant = config.grants.find(g => g.id === grantId);
+  if (!grant) return null;
+  const changed: GrantChanges = Object.fromEntries(CHANGEABLE
+    .filter(field => changes[field] !== undefined && !isDeepStrictEqual(changes[field], grant[field]))
+    .map(field => [field, changes[field]]));
+  if (Object.keys(changed).length > 0) {
+    Object.assign(grant, changed);
+    saveGrants(dataDir, config);
+  }
+  return changed;
 }
 
 export function getGrantForActor(actorId: string, config: SmartwareConfig): Grant | null {

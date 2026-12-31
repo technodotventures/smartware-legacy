@@ -380,6 +380,24 @@ Do not gate on synchronous compilation. If you need the derived claim now,
 call `reflect` explicitly; otherwise the worker drains the queue on an interval
 (`drainCompileQueue`).
 
+A model provider can turn requests away: no credit, a refused key, an outage.
+Say what should happen to the notes then, and do not ask it again for each one:
+
+```ts
+const batch = await memory.drainCompileQueue({
+  useLLM: () => settings.modelIsOn,   // asked before each request
+  waitForLLM: true,                   // unread notes stay queued
+  llmRefusal: knownRefusal,           // from the last run; no request is sent
+});
+knownRefusal = batch?.llm_refusal;    // 'credit', 'credentials', 'model', ...
+```
+
+Clear `knownRefusal` when the account works again, for example after a new key.
+`rate_limited` and `unavailable` pass by themselves, so ask again after a while.
+Until then private notes, which never go to a model, are still read by local
+rules. `compile` takes the same three options as `use_llm`, `wait_for_llm` and
+`llm_refusal`, and rebuilds the pages without the model.
+
 ---
 
 ## 4. Read path: policy-first retrieval

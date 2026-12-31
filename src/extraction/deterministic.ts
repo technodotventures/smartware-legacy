@@ -6,7 +6,7 @@
 
 import type { PreExtractedClaim } from '../layer0/types.js';
 
-const COMPILER_VERSION = '0.8.2';
+const COMPILER_VERSION = '0.8.4';
 
 // ── Regex patterns ──────────────────────────────────────────────────────────
 
@@ -81,23 +81,22 @@ export interface DeterministicResult {
 
 /**
  * Extract structured claims deterministically from text content.
+ *
+ * `knownSubject` names what the whole text is about. Leave it empty when only the scope is known:
+ * a scope says where a text is kept, not what it is about. Each claim then takes its subject from
+ * its own statement.
  */
 export function extractDeterministic(
   content: string,
   scope: string,
-  subjectName: string,
+  knownSubject: string,
   validityFrom: string,
 ): DeterministicResult {
   // Cap scanned content length: extraction targets short observations, and this
   // bounds worst-case regex work regardless of the length-bounded patterns.
   if (content.length > 100_000) content = content.slice(0, 100_000);
-  // A container is not the subject of an assertion. Keep the host-supplied
-  // subject for application-specific scopes and use statement context for
-  // generic containers (including host-qualified workspace names).
-  const fallback = /^(?:workspace|personal|private|default|inbox|public)$/i.test(subjectName)
-    ? '' : subjectName;
   const topicAt = (index: number, kind: string): string => {
-    if (fallback) return fallback;
+    if (knownSubject) return knownSubject;
     const prefix = content.slice(Math.max(0, index - 80), index).split(/[.!?\n]/).at(-1) ?? '';
     const label = cleanSubjectName(prefix.replace(/[:\s]+$/, '').replace(/\s+(?:is|at|was|costs)$/i, ''));
     if (!label || label.length > 50 || !/^[\p{L}][\p{L}\p{N} '’_-]*$/u.test(label) || isStopWord(label)) return kind;
@@ -244,9 +243,11 @@ export function extractDeterministic(
       const decision = match[1]!.trim();
       if (decision.length < 8 || decision.length > 150) continue;
 
-      const project = /\bfor\s+([A-Z][\w-]*(?:\s+[A-Z][\w-]*){0,4})$/.exec(decision)?.[1];
+      const named = /\bfor\s+([A-Z][\w-]*(?:\s+[A-Z][\w-]*){0,4})$/.exec(decision)?.[1];
+      // "Schedule the review for Tuesday" is about the review, and Tuesday is no project.
+      const project = named && !isDate(named) ? named : undefined;
       const actor = /(?:^|[.!?\n])\s*((?:[A-Z][\w-]*\s*){1,4})\s*$/.exec(content.slice(Math.max(0, match.index! - 80), match.index))?.[1]?.trim();
-      const subject = project ?? (actor && !/^(?:I|We)$/i.test(actor) ? actor : fallback || 'Decision');
+      const subject = project ?? (actor && !/^(?:I|We)$/i.test(actor) ? actor : knownSubject || 'Decision');
       addClaim({
         ...base,
         subject_name: subject,
@@ -337,6 +338,16 @@ const STOP_WORDS = new Set([
   'join', 'send', 'get', 'put', 'post', 'run', 'start', 'stop', 'end',
   'open', 'close', 'read', 'write', 'check', 'test', 'add', 'remove',
 ]);
+
+const DATE_WORDS = new Set([
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+  'today', 'tonight', 'tomorrow', 'morning', 'afternoon', 'evening', 'next', 'week', 'month', 'year',
+]);
+
+function isDate(name: string): boolean {
+  return name.toLowerCase().split(/\s+/).every(word => DATE_WORDS.has(word));
+}
 
 function isStopWord(name: string): boolean {
   return STOP_WORDS.has(name.toLowerCase());

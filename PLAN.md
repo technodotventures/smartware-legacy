@@ -13,6 +13,18 @@ this file as it works.
 tech: L0 append-only observation log and the storage durability around it (integrity chain, idempotency, fencing)
 files: [src/core.ts, src/compile_queue/**, src/layer0/**, src/storage/**, docs/atomicity.md]
 links: [claims]
+- [x] Tell a spent account from a busy one, also for spend limits {#evidence-refusal-reason}
+  tech: src/extraction/llm.ts (refusalOf)
+  by: claude
+  from: agent
+- [x] Read private notes and refresh pages while the model provider refuses {#evidence-known-refusal}
+  tech: llmRefusal / llm_refusal in src/compile_queue/worker.ts + src/protocol/reflect.ts
+  by: claude
+  from: agent
+- [x] Stop using the model in the middle of a run {#evidence-model-off}
+  tech: src/extraction/llm.ts (mayUseLLM)
+  by: claude
+  from: agent
 - [x] Drop extraction results when the owner removes a note during processing {#retire-extraction}
   by: codex
   from: agent
@@ -21,6 +33,14 @@ links: [claims]
   from: agent
 - [x] Preserve the evidence chain across overlapping saves with operation IDs {#concurrent-observe}
   by: codex
+  from: agent
+- [x] Read one saved note without parsing the whole log, and the whole log in one call {#evidence-reads}
+  tech: src/layer0/log.ts (readOne) + SmartwareCore.readEvidenceLog
+  by: claude
+  from: agent
+- [x] Replace files safely while a Windows scanner holds them {#evidence-windows-rename}
+  tech: src/storage/private-fs.ts (renameWithRetry)
+  by: claude
   from: agent
 - [x] Append-only observation log with a SHA-256 integrity chain {#evidence-log}
   tech: src/layer0/log.ts + integrity.ts
@@ -36,6 +56,10 @@ links: [claims]
 tech: L1 claim store: entities, corroboration, conflicts, fingerprints, replay, tombstones
 files: [src/layer1/**]
 needs: [evidence]
+- [x] Never use a scope name as the subject of a fact {#claims-scope-subject}
+  tech: src/protocol/reflect.ts (scopeSubject)
+  by: claude
+  from: agent
 - [x] Retain the subject of budgets and decisions {#claims-subject}
   by: codex
   from: agent
@@ -53,6 +77,14 @@ needs: [evidence]
 tech: L3 retrieval: policy-first filtering, hybrid search with reciprocal-rank fusion, freshness-bound semantic partitions
 files: [src/layer3/**, benchmarks/**, src/evaluation/**]
 needs: [claims]
+- [x] Search saved notes for any word of a question, and say which words matched {#recall-any-word}
+  tech: src/layer3/search.ts (match: 'any')
+  by: claude
+  from: agent
+- [x] Answer natural questions in Chinese, Japanese, Thai and Korean {#recall-questions}
+  tech: src/layer3/words.ts
+  by: claude
+  from: agent
 - [x] Find notes and facts written in other scripts {#recall-unicode}
   by: codex
   from: agent
@@ -76,6 +108,10 @@ needs: [recall]
 tech: L2 compiled Markdown: frontmatter, manifest, git-backed pages and the write boundary
 files: [src/layer2/**, src/render/**]
 needs: [claims]
+- [x] Compile and read pages on a computer without Git {#pages-history-optional}
+  tech: src/layer2/git.ts (ADR-0024)
+  by: claude
+  from: agent
 - [x] Compile claims into Markdown pages with frontmatter {#pages-compile}
   tech: src/layer2/compiler.ts + frontmatter.ts
 - [x] Track the compiled set in a manifest {#pages-manifest}
@@ -88,6 +124,10 @@ needs: [claims]
 tech: auth and scopes: grants, capabilities, trust, proximity, sensitivity; legal hold and retention
 files: [src/auth/**, src/scopes/**, src/protocol/grant.ts, src/protocol/forget.ts, src/protocol/forget_scope.ts]
 links: [claims, recall]
+- [x] Change a grant in place, with an audit record and a current registry file {#governance-grant-update}
+  tech: src/protocol/update-grant.ts + src/auth/grants.ts
+  by: claude
+  from: agent
 - [x] Limit private observations and derived facts to authorized readers {#private-reads}
   by: codex
   from: agent
@@ -118,6 +158,9 @@ links: [governance]
 tech: evidence-gated activation, conformance, and the substrate journal/status loop
 files: [benchmarks/**, scripts/substrate-*.mjs, docs/conformance-status.md, docs/journal/**, docs/substrate.json]
 links: [claims, recall, governance]
+- [x] Prepare maintenance release 0.8.4 {#release-084}
+  by: claude
+  from: agent
 - [x] Verify maintenance release 0.8.3 {#release-083}
   by: codex
   from: agent
@@ -135,6 +178,9 @@ links: [claims, recall, governance]
   from: agent
 
 ## decisions
+- 2026-12-31: The secret check knows the current key formats, and a bearer token needs 16 characters with a digit. The check refuses a note, so a word after "Bearer" must not be enough.
+- 2026-12-30: A host tells a run about a refusal it already knows, instead of the engine remembering one. The host learns first when an account works again, and the queue file keeps its format.
+- 2026-12-29: Page history in Git is optional (ADR-0024). Smartware 0.8.4 keeps the 0.8 wire and storage formats: new reads and options are additive, and defaults stay as they were.
 - 2026-12-28: Keep extraction retries local and owner initiated. Retry only a live failed observation in the requested scope using the existing worker, receipt and freshness rules.
 - 2026-12-28: Keep the maintenance release compatible with existing 0.8 data. Changes to search, extraction and read filters must preserve existing wire and storage formats.
 - 2026-09-17: First PLAN.md backfill (Optimus, for the agenttrail board). Every ticked task cites the file or ADR that proves it; where code and prose disagreed, the code won. Six lanes were in flight when this map was drawn and carry their owning lane in a by: line: retention op ids (smarty), L1 replay ids (tech-head), frontmatter write residuals (neo), storage fencing residuals (neo), ops enum symmetry (neo), host lane identity (later merged into the ADR refile below). The ADR renames staged in this tree (0005→0019, 0008→0020, 0010→0021, 0011→0022, 0013→0023) are unlanded; the refile task tracks them. Left unchecked where evidence was not at hand; the fleet should extend the component notes as those lanes land.

@@ -10,7 +10,7 @@ import { Layer0Index } from '../../src/layer0/index.js';
 import { readAll } from '../../src/layer0/log.js';
 import { readOperationIntent } from '../../src/ops_log/intent.js';
 import { readAllOpLogEntries } from '../../src/ops_log/log.js';
-import { runRecovery } from '../../src/ops_log/recovery.js';
+import { pageSurface, runRecovery } from '../../src/ops_log/recovery.js';
 import { handleObserve } from '../../src/protocol/observe.js';
 
 describe('operation-intent recovery', () => {
@@ -92,4 +92,10 @@ describe('operation-intent recovery', () => {
     expect([...readAllOpLogEntries(opsDir)]
       .filter(entry => entry.operation_id === operationId)).toHaveLength(1);
   });
+});
+
+it('labels tombstone pages on every system', () => {
+  expect(pageSurface('C:\\Pod\\wiki\\tombstones\\tomb_1.md')).toBe('tombstone');
+  expect(pageSurface('/pod/wiki/tombstones/tomb_1.md')).toBe('tombstone');
+  expect(pageSurface('C:\\tombstones\\wiki\\entities\\acme.md')).toBe('l2');
 });

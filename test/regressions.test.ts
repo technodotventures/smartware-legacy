@@ -1388,7 +1388,7 @@ describe('[Phase-E] session-based observe — server-enforced identity', () => {
 });
 
 describe('preserving the subject of a statement', () => {
-  const claims = (text: string) => extractDeterministic(text, 'workspace', 'workspace', '2026-12-28T00:00:00Z').claims;
+  const claims = (text: string) => extractDeterministic(text, 'workspace', '', '2026-12-28T00:00:00Z').claims;
   it('binds an approved budget and its amount to the named project', () => {
     const found = claims('The budget for Atlas is $48,000 and it is approved.');
     expect(found.map(c => [c.subject_name, c.predicate, c.object.value])).toEqual(expect.arrayContaining([
@@ -1401,9 +1401,14 @@ describe('preserving the subject of a statement', () => {
       subject_name: 'Atlas', predicate: 'decided_on', object: { value: 'to hire Priya Raman as design lead for Atlas' },
     }]);
   });
-  it('does not move a budget or a decision to a different sentence or to a workspace', () => {
+  it('does not take a day for the project of a decision', () => {
+    const subjects = (text: string) => claims(text).filter(c => c.predicate === 'decided_on').map(c => c.subject_name);
+    expect(subjects('Decision: Schedule the launch review for Tuesday.')).toEqual(['Decision']);
+    expect(subjects('Decision: Move the launch review for Next Week.')).toEqual(['Decision']);
+    expect(subjects('Decision: Book the big room for May Harbor.')).toEqual(['May Harbor']);
+  });
+  it('does not move a budget to a different sentence', () => {
     const found = claims('The budget for Atlas is $4,000. The budget for Apollo is $6,000. I decided to visit Singapore.');
-    expect(found.every(c => c.subject_name !== 'workspace')).toBe(true);
     expect(found.find(c => c.object.value === '$4,000')?.subject_name).toBe('Atlas budget');
     expect(found.find(c => c.object.value === '$6,000')?.subject_name).toBe('Apollo budget');
   });

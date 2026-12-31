@@ -59,8 +59,8 @@ import { writeManifest, countWikiPages } from './layer2/manifest.js';
 import { ensureGitRepo } from './layer2/git.js';
 import { replayCatchUp } from './layer1/replay.js';
 import { iterAllClaimVersions, type ClaimVersionRecord } from './layer1/jsonl.js';
-import { readAll } from './layer0/log.js';
-import type { Actor, Observation } from './layer0/types.js';
+import { readAll, readOne } from './layer0/log.js';
+import type { Actor, EffectiveStatus, Observation } from './layer0/types.js';
 import type { ClaimRelation, EpistemicTag } from './layer1/types.js';
 import { epistemicToTag } from './layer1/types.js';
 import { runDefaultDream, type DreamResult } from './dream/phases.js';
@@ -108,6 +108,7 @@ import {
 } from './protocol/quarantine_review.js';
 import { handleGrant, type GrantParams, type GrantResult } from './protocol/grant.js';
 import { handleRevoke, type RevokeParams, type RevokeResult } from './protocol/revoke.js';
+import { handleUpdateGrant, type UpdateGrantParams, type UpdateGrantResult } from './protocol/update-grant.js';
 import {
   handleSessionStart, handleSessionDescribe, handleSessionEnd,
   requireSessionCapability, resolveActorFromSession,
@@ -128,6 +129,7 @@ import {
   runCompileBatch,
   syncCompileQueue,
   DEFAULT_COMPILE_BATCH_LIMIT,
+  type CompileBatchOptions,
   type CompileBatchResult,
   type CompileJobStatus,
   type CompileQueue,
@@ -284,7 +286,11 @@ export interface SmartwareObservationSearchResult {
   status: string;
   /** State-based raw-freshness label: unverified | EXTRACTED | FAILED (spec §10a). */
   freshness: ObservationFreshness;
+  /** With `match: 'any'`, the `searchQueryWords` of the query that this note contains. */
+  matched_terms?: string[];
 }
+
+export type SmartwareEvidenceRecord = Observation & { effective_status: EffectiveStatus };
 
 export interface SmartwareObservationEvidence extends SmartwareActivityEvent {
   status: string;
@@ -713,7 +719,7 @@ export class SmartwareCore {
       writeRegistryMarkdown(this.dataDir, config);
       return stored;
     }
-    const grant = createGrant(this.dataDir, {
+    return createGrant(this.dataDir, {
       actor_type: actorType,
       actor_id: actorId,
       capabilities: {
@@ -727,9 +733,6 @@ export class SmartwareCore {
       trusted: true,
       quarantine: false,
     });
-    // PR-5 (A4): keep the markdown projection in sync on every grant mutation.
-    writeRegistryMarkdown(this.dataDir, this.getConfig());
-    return grant;
   }
 
   async observe(params: ObserveParams): Promise<ObserveResult> {
@@ -1164,6 +1167,8 @@ export class SmartwareCore {
     temporalRange?: { from: string; to: string };
     /** Restrict to these state-based freshness labels (spec §10a). */
     freshness?: ObservationFreshness[];
+    /** 'any' accepts notes with some of the words, those with the most words first. Default 'all'. */
+    match?: 'all' | 'any';
   }): SmartwareObservationSearchResult[] {
     const config = this.getConfig();
     requireGrant(params.actor.id, 'read', params.scope, config);
@@ -1187,6 +1192,7 @@ export class SmartwareCore {
         includeSensitive,
         temporalRange: params.temporalRange,
         freshness: params.freshness,
+        match: params.match,
       },
     );
 
@@ -1201,18 +1207,16 @@ export class SmartwareCore {
         actor_id: hit.actor_id,
         observed_at: hit.observed_at,
         captured_at: hit.captured_at,
-        snippet: makeObservationSnippet(hit.content, terms),
+        snippet: makeObservationSnippet(hit.content, hit.matched_terms ?? terms),
         source_app: hit.source_app,
         source_id: hit.source_id,
         source_ref: hit.source_ref,
         status: hit.status,
         freshness: hit.freshness,
+        ...(hit.matched_terms && { matched_terms: hit.matched_terms }),
       });
     }
-
-    return results
-      .sort((a, b) => b.observed_at.localeCompare(a.observed_at))
-      .slice(0, params.limit ?? 10);
+    return results;
   }
 
   /**
@@ -1229,12 +1233,40 @@ export class SmartwareCore {
     return this.searchIndex.getObservationFreshness(obsId);
   }
 
+  /**
+   * The evidence log for a host that builds its own views, in log order: notes in every state, and
+   * the tombstones, redactions and corrections that change them. `effective_status` has them applied.
+   * Private and sensitive records are included, so only the owner may read it. Erased records never
+   * are. `after_sequence` returns only later records; pass an earlier `activitySequence()`.
+   */
+  readEvidenceLog(params: {
+    actor: Actor;
+    scopes?: string[];
+    after_sequence?: number;
+  }): SmartwareEvidenceRecord[] {
+    requireOwner(params.actor.id, this.getConfig());
+    const after = params.after_sequence ?? -1;
+    const firstDate = this.layer0.firstDateAfter(after);
+    if (firstDate === null) return [];
+    const scopes = params.scopes && new Set(params.scopes);
+    const statuses = this.layer0.getEffectiveStatusMap();
+    const records: SmartwareEvidenceRecord[] = [];
+    for (const observation of readAll(this.evidenceDir, firstDate)) {
+      const effective_status = statuses.get(observation.id);
+      if (!effective_status || effective_status === 'erased') continue;
+      if (observation.integrity.sequence <= after || (scopes && !scopes.has(observation.scope))) continue;
+      records.push({ ...observation, effective_status });
+    }
+    return records;
+  }
+
   readObservationEvidence(params: {
     actor: Actor;
     observation_id: string;
     include_sensitive?: boolean;
   }): SmartwareObservationEvidence | null {
-    const observation = [...readAll(this.evidenceDir)].find(item => item.id === params.observation_id);
+    const id = params.observation_id;
+    const observation = readOne(this.evidenceDir, id, this.layer0.capturedDate(id));
     if (!observation) return null;
     const config = this.getConfig();
     requireGrant(params.actor.id, 'read', observation.scope, config);
@@ -1286,7 +1318,7 @@ export class SmartwareCore {
    * null when the compile queue is unavailable (derived-DB failure).
    */
   async drainCompileQueue(
-    opts: { limit?: number; useLLM?: boolean } = {},
+    opts: CompileBatchOptions = {},
   ): Promise<CompileBatchResult | null> {
     this.fenceGuard('drainCompileQueue');
     const ctx = this.compileWorkerContext();
@@ -1847,6 +1879,18 @@ export class SmartwareCore {
     );
   }
 
+  /** Change what a grant allows, or withdraw and restore it, under the same grant id. Owner only. */
+  async updateGrant(params: UpdateGrantParams): Promise<UpdateGrantResult> {
+    this.fenceGuard('updateGrant');
+    return handleUpdateGrant(
+      params,
+      this.evidenceDir,
+      this.layer0,
+      this.getConfig(),
+      this.dataDir,
+    );
+  }
+
   async sessionStart(params: SessionStartParams): Promise<SessionStartResult> {
     return handleSessionStart({ ...params, opsDir: params.opsDir ?? this.opsDir }, this.sessionStore, this.getConfig());
   }
@@ -1999,10 +2043,11 @@ async function initialiseDataDir(dataDir: string, ownerId?: string): Promise<Sma
   return config;
 }
 
-export { readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
+export { pageCitedClaimIds, readPageFile, stripEnvelopeBlock } from './layer2/envelope.js';
 export { detectSecrets } from './layer0/secrets.js';
 export { DEFAULT_COMPILE_BATCH_LIMIT } from './compile_queue/index.js';
-export { searchQueryTerms } from './layer3/search.js';
+export type { LLMRefusal, LLMUse } from './extraction/llm.js';
+export { searchQueryTerms, searchQueryWords } from './layer3/search.js';
 export * from './config.js';
 export * from './layer0/types.js';
 // Selective re-export of layer1 types to avoid the ClaimTimeState /

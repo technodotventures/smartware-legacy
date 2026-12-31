@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import type { Observation } from '../../src/layer0/types.js';
-import { appendObservation, readAll, readFile, listDates } from '../../src/layer0/log.js';
+import { appendObservation, appendObservationAt, readAll, readFile, readOne, listDates } from '../../src/layer0/log.js';
 import { assignIntegrity } from '../../src/layer0/integrity.js';
 import { ulid } from 'ulid';
 
@@ -78,5 +78,26 @@ describe('appendObservation / readAll', () => {
     const dates = listDates(tmpDir);
     expect(dates.length).toBeGreaterThanOrEqual(1);
     expect(dates[0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+describe('readOne', () => {
+  it('finds a record in the expected file or another, whatever else mentions its id', () => {
+    const [target, mention] = [makeObs(1), makeObs(2)];
+    mention.content.body = { target_id: target.id };
+    appendObservationAt(tmpDir, '2026-07-02', mention);
+    appendObservationAt(tmpDir, '2026-07-02', target);
+    for (const date of ['2026-07-02', '2026-07-01', undefined]) {
+      expect(readOne(tmpDir, target.id, date)).toEqual(target);
+    }
+    expect(readOne(tmpDir, 'obs_unknown', '2026-07-02')).toBeNull();
+    expect(readOne(path.join(tmpDir, 'missing'), target.id)).toBeNull();
+  });
+
+  it('does not parse the other records', () => {
+    const target = makeObs(1);
+    fs.writeFileSync(path.join(tmpDir, '2026-07-02.jsonl'), 'not a record\n');
+    appendObservationAt(tmpDir, '2026-07-02', target);
+    expect(readOne(tmpDir, target.id)).toEqual(target);
   });
 });

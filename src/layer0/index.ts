@@ -252,6 +252,18 @@ export class Layer0Index {
   }
 
   /**
+   * Whether compiling this observation can involve a model. Private evidence and mutation events never
+   * reach one, and retired evidence is not compiled at all.
+   */
+  mayReachModel(obsId: string): boolean {
+    return this.stmt(`
+      SELECT 1 FROM observations WHERE id = ? AND effective_status = 'accepted'
+        AND sensitive = 0 AND visibility != 'private'
+        AND type NOT IN ('claim_extracted', 'correction', 'tombstone', 'erasure')
+    `).get(obsId) !== undefined;
+  }
+
+  /**
    * §11.2b re-scope: one-query snapshot of every observation's effective
    * status. The compile gather + reconcile stages call getEffectiveStatus per
    * observation (100k cached-statement SELECTs at 50k obs ≈ 2.5-5% of the
@@ -302,6 +314,22 @@ export class Layer0Index {
       WHERE scope = ? AND effective_status = 'accepted'
       ORDER BY sequence ASC
     `).all(scope) as Array<{ id: string; type: string; captured_at: string; observed_at: string }>;
+  }
+
+  /** The day an observation was captured, which is normally the day of its file in the log. */
+  capturedDate(id: string): string | undefined {
+    const row = this.stmt('SELECT substr(captured_at, 1, 10) as date FROM observations WHERE id = ?').get(id);
+    return (row as { date: string } | undefined)?.date;
+  }
+
+  /** The earliest day whose file can hold a record written after `sequence`, or null when there is none. */
+  firstDateAfter(sequence: number): string | null {
+    // Records are filed by the day they are written, restored ones by the day they were observed.
+    const row = this.stmt(`
+      SELECT MIN(MIN(substr(captured_at, 1, 10), substr(observed_at, 1, 10))) as date
+      FROM observations WHERE sequence > ?
+    `).get(sequence);
+    return (row as { date: string | null }).date;
   }
 
   totalCount(): number {
