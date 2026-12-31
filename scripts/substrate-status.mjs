@@ -7,7 +7,7 @@
 //
 // Usage:
 //   node scripts/substrate-status.mjs            # write docs/STATUS.md
-//   node scripts/substrate-status.mjs --stdout   # print instead of writing
+//   node scripts/substrate-status.mjs --stdout   # private operator view, including local refs and board
 //   node scripts/substrate-status.mjs --check    # exit 1 if docs/STATUS.md is stale
 //
 // Env:
@@ -28,7 +28,8 @@ const args = process.argv.slice(2);
 const MODE = args.includes("--check") ? "check" : args.includes("--stdout") ? "stdout" : "write";
 
 const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-const BOARD_SLUG = process.env.KANBAN_BOARD || "smartware";
+const live = MODE === "stdout";
+const BOARD_SLUG = (live && process.env.KANBAN_BOARD) || "smartware";
 
 // ---------------------------------------------------------------- git helpers
 function git(...a) {
@@ -70,7 +71,7 @@ const dirty = git("status", "--porcelain").split("\n").filter(Boolean);
 
 const TRUNK = ["main", "origin/main"].find(hasRef) || "";
 let ahead = "", behind = "", inFlight = [];
-if (TRUNK) {
+if (live && TRUNK) {
   const lr = git("rev-list", "--left-right", "--count", `${TRUNK}...HEAD`).split(/\s+/);
   behind = lr[0] || "?"; ahead = lr[1] || "?";
   inFlight = git("for-each-ref", "--format=%(refname:short)|%(committerdate:short)|%(subject)", "refs/heads")
@@ -138,7 +139,7 @@ function loadBoard() {
     return { ok: false, reason: `could not read board: ${e.message}` };
   }
 }
-const board = loadBoard();
+const board = live ? loadBoard() : { ok: false };
 
 const day = (epoch) => (epoch ? new Date(epoch * 1000).toISOString().slice(0, 10) : "—");
 const NOW = Math.floor(Date.now() / 1000);
@@ -157,8 +158,9 @@ const declaredStale = declaredAge === null ? true : declaredAge > staleLimit;
 const envNote = dirty.length === 0
   ? "working tree clean"
   : `working tree dirty (${dirty.length} path${dirty.length === 1 ? "" : "s"})`;
-health.push({ ok: !declaredStale, label: declaredStale ? `declared block is STALE (${declaredAge === null ? "no declared_at" : declaredAge + "d old"}, limit ${staleLimit}d)` : `declared block fresh (${declaredAge}d old)` });
-health.push({ ok: board.ok, label: board.ok ? `kanban board readable (${board.tasks.length} tasks, ${board.eventCount} events)` : `kanban board not reachable — ${board.reason}` });
+const declaredWhen = declaredAge === null ? "at an unknown date" : live ? `${declaredAge} days ago` : `on ${declared.declared_at}`;
+health.push({ ok: !declaredStale, label: `declared block ${declaredStale ? "is STALE" : "fresh"} (declared ${declaredWhen}, limit ${staleLimit}d)` });
+if (live) health.push({ ok: board.ok, label: board.ok ? `kanban board readable (${board.tasks.length} tasks, ${board.eventCount} events)` : `kanban board not reachable — ${board.reason}` });
 
 let unjournaled = 0, blocked = [], ready = [], claimed = [];
 if (board.ok) {
@@ -178,11 +180,9 @@ const proposedAdrs = adrs.filter((a) => /proposed/i.test(a.status));
 // ------------------------------------------------------------------- render
 const L = [];
 L.push("<!-- GENERATED FILE — DO NOT EDIT BY HAND.");
-L.push("     Regenerate: npm run status   (node scripts/substrate-status.mjs)");
-L.push("     Staleness:  npm run status:check (fails when this file is stale — run in a");
-L.push("     working checkout that has git refs; it is not a CI job for that reason)");
-L.push("     Derived from: git, package.json, docs/spec, docs/protocol, docs/adr,");
-L.push("     docs/journal, docs/substrate.json and (where reachable) the kanban board. -->");
+L.push("     Regenerate: node scripts/substrate-status.mjs");
+L.push("     Staleness:  node scripts/substrate-status.mjs --check");
+L.push("     Private operator view: --stdout includes local branches and available board data. -->");
 L.push("");
 L.push("# STATUS — current operational state");
 L.push("");
@@ -194,13 +194,13 @@ L.push("");
 // changes with every commit, so the projection would invalidate itself on the very
 // commit that lands it. Divergence of *other* branches is real information and lives
 // in the In-flight table below; the current branch's position is `git log`'s job.
-L.push(`**Branch:** \`${branch}\` · **Trunk:** \`${TRUNK || "none"}\`${TRUNK && behind !== "0" ? ` (trunk has moves this tree does not — run \`git log ${TRUNK}..HEAD\` / \`git log HEAD..${TRUNK}\`)` : ""}`);
+if (live) L.push(`**Branch:** \`${branch}\` · **Trunk:** \`${TRUNK || "none"}\`${TRUNK && behind !== "0" ? ` (trunk has moves this tree does not — run \`git log ${TRUNK}..HEAD\` / \`git log HEAD..${TRUNK}\`)` : ""}`);
 L.push(`**Version:** ${pkg.version ?? "?"} · **Spec:** ${specFile || "none"} · **Protocol:** ${protoFile || "none"} · **Schemas:** ${schemaVersions.join(", ") || "none"}`);
 L.push("");
 L.push("## Declared (human-owned; the only non-derived block)");
 L.push("");
 if (declaredStale) {
-  L.push(`> ⚠️ **STALE** — declared ${declaredAge === null ? "at an unknown date" : `${declaredAge} days ago`} (limit ${staleLimit}d). Re-validate \`docs/substrate.json\` before trusting the lines below.`);
+  L.push(`> ⚠️ **STALE** — declared ${declaredWhen} (limit ${staleLimit}d). Re-validate \`docs/substrate.json\` before trusting the lines below.`);
   L.push("");
 }
 L.push(`- **Mission:** ${declared.mission ?? "— not declared"}`);
@@ -215,33 +215,37 @@ if (newestJournal) L.push(`- **Journal:** [\`${newestJournal.file}\`](journal/${
 L.push(`- **Journal entries:** ${journal.length}${board.ok ? ` · tasks completed on board \`${BOARD_SLUG}\`: ${board.tasks.filter((t) => t.status === "done").length}` : ""}`);
 L.push(`- Commit-level history is deliberately NOT duplicated here — see \`git log\`. This projection tracks operational state, not the commit stream.`);
 L.push("");
-L.push("## In flight");
-L.push("");
-if (inFlight.length === 0) L.push("- No local branches ahead of trunk.");
-else {
-  L.push("| Branch | Ahead | Last commit | Subject |");
-  L.push("|---|---|---|---|");
-  for (const b of inFlight) L.push(`| \`${b.name}\` | ${b.ahead} | ${b.date} | ${b.subject.replace(/\|/g, "\\|")} |`);
+if (live) {
+  L.push("## In flight");
   L.push("");
-  L.push("Unmerged work — read the branch before assuming this tree is current.");
-}
-if (claimed.length) {
+  if (inFlight.length === 0) L.push("- No local branches ahead of trunk.");
+  else {
+    L.push("| Branch | Ahead | Last commit | Subject |");
+    L.push("|---|---|---|---|");
+    for (const b of inFlight) L.push(`| \`${b.name}\` | ${b.ahead} | ${b.date} | ${b.subject.replace(/\|/g, "\\|")} |`);
+    L.push("");
+    L.push("Unmerged work — read the branch before assuming this tree is current.");
+  }
+  if (claimed.length) {
+    L.push("");
+    L.push("**Claimed/executing now:**");
+    for (const t of claimed) L.push(`- \`${t.id}\` ${t.title} (heartbeat ${day(t.last_heartbeat_at)})`);
+  }
   L.push("");
-  L.push("**Claimed/executing now:**");
-  for (const t of claimed) L.push(`- \`${t.id}\` ${t.title} (heartbeat ${day(t.last_heartbeat_at)})`);
+  L.push("## Queued / next up");
+  L.push("");
+  if (!board.ok) L.push(`- Board not reachable from this environment (${board.reason}). Canonical queue: the kanban board \`${BOARD_SLUG}\`.`);
+  else if (ready.length === 0) L.push("- Queue empty.");
+  else for (const t of ready) L.push(`- \`${t.id}\` [${t.status}] ${t.title} (created ${day(t.created_at)}${t.assignee ? `, assignee ${t.assignee}` : ", unassigned"})`);
+  L.push("");
+  L.push("## Blockers and stale work");
+  L.push("");
+  if (!board.ok) L.push("- Board not reachable — cannot verify blockers from here.");
+  else if (blocked.length === 0) L.push("- No blocked tasks on the board.");
+  else for (const t of blocked) L.push(`- \`${t.id}\` ${t.title}`);
+} else {
+  L.push("For local branches, queued work and blockers, use the private operator view described in [VERIFY.md](../VERIFY.md).");
 }
-L.push("");
-L.push("## Queued / next up");
-L.push("");
-if (!board.ok) L.push(`- Board not reachable from this environment (${board.reason}). Canonical queue: the kanban board \`${BOARD_SLUG}\`.`);
-else if (ready.length === 0) L.push("- Queue empty.");
-else for (const t of ready) L.push(`- \`${t.id}\` [${t.status}] ${t.title} (created ${day(t.created_at)}${t.assignee ? `, assignee ${t.assignee}` : ", unassigned"})`);
-L.push("");
-L.push("## Blockers and stale work");
-L.push("");
-if (!board.ok) L.push("- Board not reachable — cannot verify blockers from here.");
-else if (blocked.length === 0) L.push("- No blocked tasks on the board.");
-else for (const t of blocked) L.push(`- \`${t.id}\` ${t.title}`);
 L.push("");
 L.push("## Decisions");
 L.push("");
@@ -269,7 +273,7 @@ L.push("");
 L.push("## Verification state");
 L.push("");
 L.push("- **Acceptance criteria + exact commands:** [`VERIFY.md`](../VERIFY.md) — the definition of done for this repo.");
-L.push("- **CI gate:** `.github/workflows/ci.yml` (Node 22 + 24 matrix; `npm ci`, prod-vulnerability rejection, build, tests).");
+L.push("- **Required check:** Techno Dev verifies the pushed commit. Maintainers run `techno-run smartware-legacy check`.");
 L.push("- **Adjacent status projections:** " + [
   ["conformance-status.md", "docs/conformance-status.md"],
   ["dream-status.md", "docs/dream-status.md"],

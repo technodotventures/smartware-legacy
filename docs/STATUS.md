@@ -1,9 +1,7 @@
 <!-- GENERATED FILE — DO NOT EDIT BY HAND.
-     Regenerate: npm run status   (node scripts/substrate-status.mjs)
-     Staleness:  npm run status:check (fails when this file is stale — run in a
-     working checkout that has git refs; it is not a CI job for that reason)
-     Derived from: git, package.json, docs/spec, docs/protocol, docs/adr,
-     docs/journal, docs/substrate.json and (where reachable) the kanban board. -->
+     Regenerate: node scripts/substrate-status.mjs
+     Staleness:  node scripts/substrate-status.mjs --check
+     Private operator view: --stdout includes local branches and available board data. -->
 
 # STATUS — current operational state
 
@@ -11,12 +9,11 @@
 > canonical state; if it disagrees with a canonical source, this file is wrong.
 > A fresh agent should be able to read this file alone and know where the project is.
 
-**Branch:** `codex/legacy-integration` · **Trunk:** `main`
 **Version:** 0.8.6 · **Spec:** smartware-spec-v1.6.16.md · **Protocol:** smartware-protocol-v0.5.0.md · **Schemas:** v0.4.2, v0.5.0, v0.5.1
 
 ## Declared (human-owned; the only non-derived block)
 
-> ⚠️ **STALE** — declared 111 days ago (limit 21d). Re-validate `docs/substrate.json` before trusting the lines below.
+> ⚠️ **STALE** — declared on 2026-09-11 (limit 21d). Re-validate `docs/substrate.json` before trusting the lines below.
 
 - **Mission:** One memory for every app and agent: an open, user-owned memory protocol with provenance, bitemporal truth, policy-first retrieval, and deterministic fallback. Reference implementation in TypeScript, local-first, SQLite + JSONL + compiled Markdown.
 - **Phase:** 0.7.0 release cut on release/coffee-v050-surface (PR #3, open, pending human merge). Retention + consolidation landed via #4, closing the ADR-0001 / ADR-0002 archive loop. feature/retention-expiry carries 6 further commits (owner sign-off freezing Tier-1 invariants, HQ competitive corpus entry) awaiting their own PR.
@@ -30,17 +27,7 @@
 - **Journal entries:** 97
 - Commit-level history is deliberately NOT duplicated here — see `git log`. This projection tracks operational state, not the commit stream.
 
-## In flight
-
-- No local branches ahead of trunk.
-
-## Queued / next up
-
-- Board not reachable from this environment (board database not found at /opt/data/kanban/boards/smartware/kanban.db). Canonical queue: the kanban board `smartware`.
-
-## Blockers and stale work
-
-- Board not reachable — cannot verify blockers from here.
+For local branches, queued work and blockers, use the private operator view described in [VERIFY.md](../VERIFY.md).
 
 ## Decisions
 
@@ -78,14 +65,13 @@
 ## Verification state
 
 - **Acceptance criteria + exact commands:** [`VERIFY.md`](../VERIFY.md) — the definition of done for this repo.
-- **CI gate:** `.github/workflows/ci.yml` (Node 22 + 24 matrix; `npm ci`, prod-vulnerability rejection, build, tests).
+- **Required check:** Techno Dev verifies the pushed commit. Maintainers run `techno-run smartware-legacy check`.
 - **Adjacent status projections:** [`conformance-status.md`](conformance-status.md) · [`dream-status.md`](dream-status.md) · [`security-audit.md`](security-audit.md)
 - **Last recorded gate evidence:** see the newest journal entry (each entry carries the commands run and their output).
 
 ## Health
 
-- ⚠️ declared block is STALE (111d old, limit 21d)
-- ⚠️ kanban board not reachable — board database not found at /opt/data/kanban/boards/smartware/kanban.db
+- ⚠️ declared block is STALE (declared on 2026-09-11, limit 21d)
 
 ## Canonical index
 

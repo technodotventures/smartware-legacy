@@ -6,7 +6,18 @@
 
 ## The gate
 
-Run from a clean tree. Every line must pass; quote the real output, not a summary.
+Maintainers run the required **Techno Dev** check from a clean checkout after pushing the branch.
+
+```sh
+techno-run smartware-legacy check
+```
+
+Dev fetches the pushed commit and reports the result against that SHA on GitHub. Run the check again
+if the branch changes. A push or pull request alone does not start verification. Contributors without
+access to Dev can follow [CONTRIBUTING.md](CONTRIBUTING.md) and ask a maintainer to check the revision.
+
+The table lists the reference commands for each acceptance criterion. Keep the actual results with
+the task and exclude secrets and private diagnostics.
 
 | # | Command | What it proves | Fails when |
 |---|---|---|---|
@@ -19,16 +30,19 @@ Run from a clean tree. Every line must pass; quote the real output, not a summar
 | 7 | `npm run status:check` | `docs/STATUS.md` is not a stale projection | Substrate state changed without regenerating the status |
 | 8 | `npm run verify:adrs` | ADR numbers are claimed in one place, registered, and collision-free | An ADR file has no registry row, two files share a number, or the registry is unsorted |
 
-Rows 1–5 and 8 run in CI (`.github/workflows/ci.yml`) on the **Node 22 and 24 matrix** for
-every pull request and every push to `main` — CI is the authoritative acceptance
-gate for this repository, and a local pass that CI rejects is not a pass.
+Dev uses Bun to install from the repository lockfile and audit production dependencies at the low
+threshold. It builds once and runs the tests, schema and ADR checks, SaaS smoke and all three retrieval
+contracts. It also checks the packed files and imports the core and MCP entry points in a fresh consumer.
 
-Row 7 is an **agent/operator gate, not a CI job**: it compares `docs/STATUS.md`
-against a live regeneration, which needs local git refs and a readable kanban
-board. Run it before you close a session and whenever you change anything
-`docs/STATUS.md` derives from (`npm run status` first, then `status:check`).
-Environmental facts (the working tree's cleanliness at generation time) are
-ignored by the comparison; everything else must match.
+For **Node 22 and 24 compatibility**, [the manual matrix](.github/workflows/ci.yml) retains the
+locked npm install and runtime checks. GitHub Actions is disabled. A Techno Dev result does not
+certify both Node versions or an independent `npm ci` run.
+
+For row 7, Dev runs `node scripts/substrate-status.mjs --check` against the shared projection.
+Run `node scripts/substrate-status.mjs` when repository inputs change, then commit the regenerated
+`docs/STATUS.md` alongside those changes. The shared projection excludes
+local branches and private board data. To inspect those on an authorized machine, run
+`node scripts/substrate-status.mjs --stdout` and keep that output private.
 
 ### Task-specific gates (run when the change touches them)
 
