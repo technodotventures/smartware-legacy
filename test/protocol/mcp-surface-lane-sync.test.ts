@@ -24,15 +24,9 @@
 //   REVISE via SmartwareCore.revise — the shipped `smartware` binary's path
 //   (`src/mcp.ts`) — must agree with the same invariant.
 //
-// Provenance (out of tree, `node probes/mcp-surface-probe.mjs <dist>`):
-//   - REVISE pins: RED at 63b608f (in-process `[replacement]` vs fresh
-//     `[replacement, revised]`), GREEN after the handler-level repair.
-//   - CORRECT pin (reason `wrong`, the demotion-free shape): RED at fd55cc2
-//     (in-process `[]` vs fresh `[replacement]`) — the t_a6bf30a8 catch-up
-//     repair — GREEN at 63b608f. The `changed` shape is deliberately NOT pinned
-//     for cross-leg equality: its remaining live-vs-fresh difference is the
-//     demotion resurrection (`e5f093e`/`3ae8a6b`, not in this tree), not the
-//     lane.
+// On the original branch, a confidence revision brought a demoted row back.
+// With durable demotion only an explicit re-pick can reinstate it. Leave the
+// earlier row in search until REVISE to check that it repairs a stale index.
 //
 // The classification tripwire at the bottom keeps the NEXT verb loud: a tool
 // added to `src/index.ts` fails this file until it is classified here, and a
@@ -199,16 +193,14 @@ describe('the MCP dispatcher surface keeps the claim-FTS lane equal to the durab
     const entityId = `entity_${ulid()}`;
     fx.store.insertEntity({ id: entityId, canonical_name: subject, aliases: [], type: 'organization', scope: SCOPE, created_at: T1 });
 
-    // The t_336ba0b9 composition: a claim that a later event-valid window
-    // superseded — the lane was re-synced, so the superseded claim is out of it
-    // while its canonical record still says active.
+    // A later event-valid window supersedes the original claim. Leave the
+    // search index at its pre-admission state until the revision repairs it.
     const original = probeClaim({ id: `claim_${ulid()}`, entityId, subject, value: '2031-01-01', validFrom: T1, ingestedAt: T1 });
     fx.store.insertClaim(original);
     syncSearchFromClaims(fx.store, fx.searchIndex, SCOPE);
     const replacement = probeClaim({ id: `claim_${ulid()}`, entityId, subject, value: '2031-02-02', validFrom: T2, ingestedAt: T2 });
     expect(admitClaim(replacement, fx.store).outcome).toBe('superseded');
-    syncSearchFromClaims(fx.store, fx.searchIndex, SCOPE);
-    expect(laneRows(fx.searchIndex)).toEqual([replacement.id]);
+    expect(laneRows(fx.searchIndex)).toEqual([original.id]);
 
     // Exactly as `src/index.ts`'s smartware_revise tool calls it (no db, no
     // crash hooks, the server's lane). The warranted user revision.
@@ -233,12 +225,11 @@ describe('the MCP dispatcher surface keeps the claim-FTS lane equal to the durab
     );
     expect(result.claim_id).toBe(original.id);
 
-    // The handler re-synced the revised claim's scope: both claims are
-    // indexable again (the store's derivation of the revised canonical record),
-    // and the live process no longer answers without the revised claim.
+    // Confidence alone cannot reinstate the superseded claim. Live recall
+    // and the repaired index must agree with a fresh open.
     const inProcess = await served(fx.core, subject);
-    expect(inProcess).toContain(original.id);
-    expect(laneRows(fx.searchIndex)).toEqual([original.id, replacement.id].sort());
+    expect(inProcess).toEqual([replacement.id]);
+    expect(laneRows(fx.searchIndex)).toEqual([replacement.id]);
     expect(await freshServed(fx, subject)).toEqual(inProcess);
   });
 
@@ -252,7 +243,7 @@ describe('the MCP dispatcher surface keeps the claim-FTS lane equal to the durab
     syncSearchFromClaims(fx.store, fx.searchIndex, SCOPE);
     const replacement = probeClaim({ id: `claim_${ulid()}`, entityId, subject, value: '2031-04-04', validFrom: T2, ingestedAt: T2 });
     expect(admitClaim(replacement, fx.store).outcome).toBe('superseded');
-    syncSearchFromClaims(fx.store, fx.searchIndex, SCOPE);
+    expect(laneRows(fx.searchIndex)).toEqual([original.id]);
 
     await fx.core.revise({
       actor: OWNER,
@@ -266,7 +257,8 @@ describe('the MCP dispatcher surface keeps the claim-FTS lane equal to the durab
     });
 
     const inProcess = await served(fx.core, subject);
-    expect(inProcess).toContain(original.id);
+    expect(inProcess).toEqual([replacement.id]);
+    expect(laneRows(fx.searchIndex)).toEqual([replacement.id]);
     expect(await freshServed(fx, subject)).toEqual(inProcess);
   });
 });
@@ -295,6 +287,8 @@ const REGISTRY: Array<{ name: string; lane: 'claim-rows' | 'none'; pin: string }
   { name: 'smartware_revise', lane: 'claim-rows', pin: 'this file (REVISE over the MCP call shape)' },
   { name: 'smartware_forget', lane: 'claim-rows', pin: 'test/protocol/replay-catchup-lane-sync.test.ts (FORGET case)' },
   { name: 'smartware_forget_scope', lane: 'claim-rows', pin: 'test/protocol/forget-scope.test.ts + test/conformance/v050-rebuild-forget-provenance.test.ts (erasure: every lane zero)' },
+  // Releasing a hold changes the hold marker and receipt, leaving claim rows intact.
+  { name: 'smartware_hold_release', lane: 'none', pin: '' },
   { name: 'smartware_export_scope', lane: 'none', pin: '' },
   { name: 'smartware_quarantine_review', lane: 'claim-rows', pin: 'test/protocol/replay-catchup-lane-sync.test.ts (quarantine-review case)' },
   { name: 'smartware_grant', lane: 'none', pin: '' },
