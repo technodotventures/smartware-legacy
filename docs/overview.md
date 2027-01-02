@@ -118,7 +118,7 @@ model unless the operator explicitly configures a provider and opts into an
 LLM-backed reflection. Sensitive observations and pages are excluded from
 external extraction and synthesis even when a provider is configured.
 
-Optional LLM extraction supports Anthropic, OpenAI, OpenRouter, or `none`;
+Optional LLM extraction supports Anthropic, OpenAI, OpenRouter, DeepSeek, or `none`;
 select the provider and model in `data/config.json`, then provide the
 corresponding environment variable:
 
@@ -126,6 +126,7 @@ corresponding environment variable:
 ANTHROPIC_API_KEY=...
 OPENAI_API_KEY=...
 OPENROUTER_API_KEY=...
+DEEPSEEK_API_KEY=...
 ```
 
 Only configure the key for the selected provider. Never commit credentials.

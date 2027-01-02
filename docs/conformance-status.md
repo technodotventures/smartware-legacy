@@ -38,6 +38,10 @@ Specification v1.6.16 conformance.
   in 0.8.5, replacing every row at each open took most of the opening time.
   The resulting index equals a full rebuild, and removed rows are still
   deleted securely.
+- 0.8.6 asks DeepSeek's models to answer without thinking first. They think by
+  default, which can use the whole token limit and return no text. Hosts select
+  the provider as `deepseek` and set `DEEPSEEK_API_KEY`. No wire or storage
+  format changes.
 - 0.8.5 enables secure deletion in the page, claim and observation search
   indexes. Opening old indexes rebuilds their postings and compacts SQLite
   once. FTS5 requires SQLite 3.42 or newer after a secure deletion.

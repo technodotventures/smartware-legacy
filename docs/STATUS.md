@@ -23,8 +23,8 @@
 
 ## Latest material change
 
-- **Journal:** [`2026-09-17-t_efa8d5a8.md`](journal/2026-09-17-t_efa8d5a8.md) — A matched `operation_id` is the prior result: a REFLECT replay returns the recorded result and writes nothing (2026-09-17)
-- **Journal entries:** 97
+- **Journal:** [`2027-01-02-deepseek-thinking.md`](journal/2027-01-02-deepseek-thinking.md) — DeepSeek reads and writes memory without thinking first (2027-01-02)
+- **Journal entries:** 98
 - Commit-level history is deliberately NOT duplicated here — see `git log`. This projection tracks operational state, not the commit stream.
 
 For local branches, queued work and blockers, use the private operator view described in [VERIFY.md](../VERIFY.md).
