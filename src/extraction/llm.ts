@@ -165,8 +165,10 @@ async function requestAnthropicText(config: SmartwareConfig, system: string | un
 async function requestChatText(
   name: string, url: string, headers: Record<string, string>,
   config: SmartwareConfig, system: string | undefined, prompt: string, maxTokens: number,
+  settings: object = {},
 ): Promise<string> {
   const data = await requestModel(name, url, headers, {
+    ...settings,
     model: config.llm.model,
     temperature: 0,
     max_tokens: maxTokens,
@@ -207,7 +209,8 @@ async function requestLLMText(config: SmartwareConfig, options: { system?: strin
   if (config.llm.provider === 'deepseek') {
     return requestChatText('DeepSeek', 'https://api.deepseek.com/chat/completions', {
       authorization: 'Bearer ' + requireEnv('DEEPSEEK_API_KEY', 'deepseek'),
-    }, config, options.system, options.prompt, options.maxTokens);
+      // Its models think unless told not to. That can use the whole token limit and leave the reply empty.
+    }, config, options.system, options.prompt, options.maxTokens, { thinking: { type: 'disabled' } });
   }
   throw new Error('Unsupported llm provider: ' + config.llm.provider);
 }
